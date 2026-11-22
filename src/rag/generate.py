@@ -322,6 +322,12 @@ class GroqLLM:
                 continue
 
             if response.status_code not in RETRYABLE_STATUS:
+                if response.status_code >= 400:
+                    logger.warning(
+                        "LLM HTTP error %d: %s",
+                        response.status_code,
+                        response.text[:300],
+                    )
                 response.raise_for_status()
                 choice = response.json()["choices"][0]
                 # Recorded rather than ignored. A truncated answer has fewer
@@ -387,6 +393,12 @@ class GroqLLM:
                 continue
 
             if response.status_code not in RETRYABLE_STATUS:
+                if response.status_code >= 400:
+                    logger.warning(
+                        "LLM HTTP error %d: %s",
+                        response.status_code,
+                        response.text[:300],
+                    )
                 response.raise_for_status()
                 choice = response.json()["choices"][0]
                 self.last_finish_reason = choice.get("finish_reason")
@@ -508,6 +520,12 @@ class MercuryLLM:
                 continue
 
             if response.status_code not in RETRYABLE_STATUS:
+                if response.status_code >= 400:
+                    logger.warning(
+                        "LLM HTTP error %d: %s",
+                        response.status_code,
+                        response.text[:300],
+                    )
                 response.raise_for_status()
                 body = response.json()
                 # Mercury returns request-level corrections in a top-level
@@ -578,6 +596,12 @@ class MercuryLLM:
                 continue
 
             if response.status_code not in RETRYABLE_STATUS:
+                if response.status_code >= 400:
+                    logger.warning(
+                        "LLM HTTP error %d: %s",
+                        response.status_code,
+                        response.text[:300],
+                    )
                 response.raise_for_status()
                 body = response.json()
                 if body.get("warning"):
@@ -656,6 +680,12 @@ class MercuryLLM:
                 continue
 
             if response.status_code not in RETRYABLE_STATUS:
+                if response.status_code >= 400:
+                    logger.warning(
+                        "LLM HTTP error %d: %s",
+                        response.status_code,
+                        response.text[:300],
+                    )
                 response.raise_for_status()
                 body = response.json()
                 if body.get("warning"):
@@ -745,6 +775,12 @@ class TokenRouterLLM:
                 continue
 
             if response.status_code not in RETRYABLE_STATUS:
+                if response.status_code >= 400:
+                    logger.warning(
+                        "LLM HTTP error %d: %s",
+                        response.status_code,
+                        response.text[:300],
+                    )
                 response.raise_for_status()
                 choice = response.json()["choices"][0]
                 self.last_finish_reason = choice.get("finish_reason")
@@ -798,6 +834,12 @@ class TokenRouterLLM:
                 continue
 
             if response.status_code not in RETRYABLE_STATUS:
+                if response.status_code >= 400:
+                    logger.warning(
+                        "LLM HTTP error %d: %s",
+                        response.status_code,
+                        response.text[:300],
+                    )
                 response.raise_for_status()
                 choice = response.json()["choices"][0]
                 self.last_finish_reason = choice.get("finish_reason")
@@ -863,6 +905,12 @@ class IFMLLM:
                 continue
 
             if response.status_code not in RETRYABLE_STATUS:
+                if response.status_code >= 400:
+                    logger.warning(
+                        "LLM HTTP error %d: %s",
+                        response.status_code,
+                        response.text[:300],
+                    )
                 response.raise_for_status()
                 choice = response.json()["choices"][0]
                 self.last_finish_reason = choice.get("finish_reason")
@@ -914,6 +962,12 @@ class IFMLLM:
                 continue
 
             if response.status_code not in RETRYABLE_STATUS:
+                if response.status_code >= 400:
+                    logger.warning(
+                        "LLM HTTP error %d: %s",
+                        response.status_code,
+                        response.text[:300],
+                    )
                 response.raise_for_status()
                 choice = response.json()["choices"][0]
                 message = choice.get("message", {})

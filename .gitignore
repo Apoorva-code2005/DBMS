@@ -32,3 +32,8 @@ docs/
 !README.md
 !frontend/README.md
 
+
+.env
+frontend/.env.local
+data/
+*.db

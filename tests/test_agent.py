@@ -149,3 +149,110 @@ def test_no_caution_line_when_the_chunk_cites_nothing(monkeypatch):
 
     formatted = agent.format_search_results([chunk])
     assert "CAUTION" not in formatted
+
+
+def test_format_search_results_enforces_budget_and_trims_centered():
+    """Oversized parent-expanded chunks must be centered-trimmed and total
+    formatted output capped to budget so agent turns stay within provider TPM
+    limits instead of failing with HTTP 413 Payload Too Large."""
+    agent = LegalAgent(ScriptedChatLLM([]), retriever=FakeRetriever([]), k=6, budget=4000)
+    big_chunks = []
+    for i in range(6):
+        # Simulate ParentExpandingRetriever joining prev + matched center + next
+        text = ("A" * 2000) + f" MATCHED_CENTER_{i} " + ("Z" * 2000)
+        c = _chunk(f"doc-{i}#1", text)
+        agent.all_sources[c.chunk_id] = c
+        big_chunks.append(c)
+
+    formatted = agent.format_search_results(big_chunks)
+    assert len(formatted) <= 4000
+    assert "MATCHED_CENTER_0" in formatted
+    assert "Source [6]" not in formatted
+
+
+def test_stream_strips_reasoning_and_prunes_prior_tool_output():
+    """Provider reasoning fields must not be re-sent on later turns, and
+    previous tool outputs must be pruned immediately after the model consumes
+    them (not left unpruned by an off-by-one slice)."""
+    seen_messages: list[list[dict]] = []
+
+    class RecordingLLM:
+        def __init__(self, turns: list[dict]) -> None:
+            self.turns = turns
+            self.calls = 0
+
+        def complete(self, system: str, user: str) -> str:
+            raise NotImplementedError
+
+        def chat(self, messages: list[dict], tools=None) -> dict:
+            # Deep-enough snapshot of message dicts at call time
+            seen_messages.append([dict(m) for m in messages])
+            msg = self.turns[self.calls]
+            self.calls += 1
+            return msg
+
+    turn1 = _tool_call("c1", "search_index", scratchpad="", query="q1")
+    turn1["reasoning"] = "very long hidden reasoning trace"
+    turn2 = _tool_call("c2", "search_index", scratchpad="notes from q1", query="q2")
+    turn2["reasoning"] = "more hidden reasoning"
+    turn3 = _tool_call("c3", "submit_final_answer", scratchpad="done", final_answer="Held [1].")
+
+    batch_one = [_chunk("doc-a#1", "X" * 800)]
+    batch_two = [_chunk("doc-b#1", "Y" * 800)]
+    agent = LegalAgent(RecordingLLM([turn1, turn2, turn3]), FakeRetriever([batch_one, batch_two]), k=6)
+    events = list(agent.stream("question"))
+
+    assert any(e["type"] == "final_answer" for e in events)
+    # Turn 2 and Turn 3 must never receive a `reasoning` key in history
+    for call_msgs in seen_messages[1:]:
+        assert all("reasoning" not in m for m in call_msgs)
+    # By Turn 3, Turn 1's verbose tool output must already be excised
+    turn3_tool_msgs = [m for m in seen_messages[2] if m.get("role") == "tool"]
+    assert len(turn3_tool_msgs) == 2
+    assert "excised for memory pruning" in turn3_tool_msgs[0]["content"]
+    assert "Y" * 100 in turn3_tool_msgs[1]["content"]
+
+
+def test_stream_accepts_plain_text_answer_after_search():
+    """When the model answers directly in plain text after retrieving sources
+    (without wrapping it in submit_final_answer), accept it instead of burning
+    turns retrying."""
+    batch = [_chunk("doc-a#1", "Order 39 Rule 1 CPC governs temporary injunctions.")]
+    llm = ScriptedChatLLM([
+        _tool_call("c1", "search_index", scratchpad="", query="Order 39 Rule 1"),
+        {"role": "assistant", "content": "Temporary injunctions are governed by Order 39 Rule 1 [1]."},
+    ])
+    agent = LegalAgent(llm, FakeRetriever([batch]), k=6)
+    events = list(agent.stream("Order 39 Rule 1 CPC"))
+    finals = [e["content"] for e in events if e["type"] == "final_answer"]
+    assert finals == ["Temporary injunctions are governed by Order 39 Rule 1 [1]."]
+    assert llm.calls == 2
+
+
+def test_stream_falls_back_to_plain_synthesis_on_400_tool_error():
+    """If Groq returns HTTP 400 (e.g. tool_use_failed), fall back to direct
+    plain-text synthesis with tools=None instead of crashing the stream."""
+    import httpx
+
+    class FlakyToolLLM:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def complete(self, system: str, user: str) -> str:
+            raise NotImplementedError
+
+        def chat(self, messages: list[dict], tools=None) -> dict:
+            self.calls += 1
+            if self.calls == 1:
+                return _tool_call("c1", "search_index", scratchpad="", query="Order 39")
+            if tools is not None:
+                req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+                resp = httpx.Response(400, request=req, text='{"error":{"code":"tool_use_failed"}}')
+                raise httpx.HTTPStatusError("400 Bad Request", request=req, response=resp)
+            return {"role": "assistant", "content": "Grounded fallback answer [1]."}
+
+    batch = [_chunk("doc-a#1", "Order 39 Rule 1 CPC temporary injunction holding.")]
+    agent = LegalAgent(FlakyToolLLM(), FakeRetriever([batch]), k=6)
+    events = list(agent.stream("Temporary Injunction - Order 39 Rule 1 CPC"))
+    finals = [e["content"] for e in events if e["type"] == "final_answer"]
+    assert finals == ["Grounded fallback answer [1]."]

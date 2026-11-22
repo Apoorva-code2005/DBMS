@@ -179,3 +179,28 @@ def test_unhandled_exception_returns_clean_json_not_a_stack_trace(client):
     r = client.post("/query", json={"query": "a valid question"})
     assert r.status_code == 500
     assert r.json() == {"detail": "internal error, the team has been notified"}
+
+
+def test_agent_stream_handles_llm_http_error_cleanly(client):
+    """An HTTPStatusError (e.g. Groq 413/429) during agent_stream must emit
+    clean status + sources SSE events instead of crashing the stream mid-flight."""
+    import httpx
+
+    class PayloadTooLargeLLM:
+        model = "fake-groq"
+
+        def complete(self, system: str, user: str) -> str:
+            raise NotImplementedError
+
+        def chat(self, messages: list[dict], tools=None) -> dict:
+            req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+            resp = httpx.Response(413, request=req, text="Request too large")
+            raise httpx.HTTPStatusError("413 Payload Too Large", request=req, response=resp)
+
+    api.state.llm = PayloadTooLargeLLM()
+    r = client.get("/agent_stream", params={"query": "grounds for injunction"})
+    assert r.status_code == 200
+    assert "event: status" in r.text
+    assert "event: delta" in r.text
+    assert "event: sources" in r.text
+    assert '"refused": false' in r.text

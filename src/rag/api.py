@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -217,7 +218,7 @@ async def query_endpoint(req: QueryRequest):
             k=req.k,
             stance_notes=req.stance_notes
         )
-    except RuntimeError as exc:
+    except (RuntimeError, httpx.HTTPError) as exc:
         # Every provider in generate.py raises RuntimeError once its own
         # retries are exhausted (rate limited, connection reset, a bad
         # status held past every retry). That is a real, expected failure
@@ -413,34 +414,67 @@ async def agent_stream_endpoint(request: Request, query: str, k: int = 6):
         }
 
         final_answer = ""
-        for event in agent.stream(query):
-            if await request.is_disconnected():
-                break
-                
-            if event["type"] == "scratchpad":
-                yield {
-                    "event": "scratchpad",
-                    "data": json.dumps({"content": event["content"]})
+        try:
+            for event in agent.stream(query):
+                if await request.is_disconnected():
+                    break
+
+                if event["type"] == "scratchpad":
+                    yield {
+                        "event": "scratchpad",
+                        "data": json.dumps({"content": event["content"]})
+                    }
+                elif event["type"] == "search":
+                    yield {
+                        "event": "search",
+                        "data": json.dumps({"query": event["content"]})
+                    }
+                elif event["type"] == "final_answer":
+                    final_answer = event["content"]
+                    # In agent mode, the final answer isn't streamed token-by-token yet because
+                    # IFM chat doesn't support streaming tools + text natively in our wrapper.
+                    # So we just dump the whole answer.
+                    yield {
+                        "event": "delta",
+                        "data": json.dumps({"token": final_answer})
+                    }
+                elif event["type"] == "error":
+                    yield {
+                        "event": "status",
+                        "data": json.dumps({"message": f"Error: {event['content']}"})
+                    }
+        except (RuntimeError, httpx.HTTPError) as exc:
+            logger.warning("LLM provider failed during agent_stream: %s", exc)
+            partial_sources = [
+                {
+                    "index": i,
+                    "court": s.metadata.get("court", ""),
+                    "title": s.metadata.get("title", ""),
+                    "url": s.metadata.get("url"),
+                    "cited_by": s.metadata.get("cited_by", 0),
+                    "stance": stance_of(s.text),
+                    "cited": False,
                 }
-            elif event["type"] == "search":
-                yield {
-                    "event": "search",
-                    "data": json.dumps({"query": event["content"]})
-                }
-            elif event["type"] == "final_answer":
-                final_answer = event["content"]
-                # In agent mode, the final answer isn't streamed token-by-token yet because
-                # IFM chat doesn't support streaming tools + text natively in our wrapper.
-                # So we just dump the whole answer.
-                yield {
-                    "event": "delta",
-                    "data": json.dumps({"token": final_answer})
-                }
-            elif event["type"] == "error":
-                yield {
-                    "event": "status",
-                    "data": json.dumps({"message": f"Error: {event['content']}"})
-                }
+                for i, s in enumerate(agent.all_sources.values(), start=1)
+            ]
+            msg = "The language model provider is temporarily unavailable or rate-limited. Please wait a moment and try again."
+            yield {
+                "event": "status",
+                "data": json.dumps({"message": msg})
+            }
+            yield {
+                "event": "delta",
+                "data": json.dumps({"token": msg})
+            }
+            yield {
+                "event": "sources",
+                "data": json.dumps({
+                    "sources": partial_sources,
+                    "refused": False,
+                    "invalid_citations": [],
+                })
+            }
+            return
                 
         # parse_answer reads the same [n] markers generate.answer scores
         # citation precision with. format_search_results now numbers every
