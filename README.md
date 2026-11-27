@@ -1,10 +1,10 @@
-# Ratio
+# Multilingual Legal Judgment Analysis & Precedent Recommender
 
 [![tests](https://github.com/rasinmuhammed/rag-from-scratch/actions/workflows/test.yml/badge.svg)](https://github.com/rasinmuhammed/rag-from-scratch/actions/workflows/test.yml)
 
-A retrieval-augmented generation engine for Indian court judgments, built from scratch (no LangChain, no LlamaIndex) so that every retrieval and generation decision could actually be measured instead of assumed.
+A bilingual (English & Kannada) retrieval-augmented generation and precedent recommendation engine for Indian court judgments, built from scratch (no LangChain, no LlamaIndex) so that every retrieval and generation decision could actually be measured instead of assumed.
 
-The name comes from *ratio decidendi*, the part of a judgment that is the actual binding precedent, as opposed to *obiter* (things said in passing) or a party's own submissions. That distinction is the whole point of this project: a judgment records what counsel argued, what a lower court found, and what the court itself finally held, often in the same paragraph, and most of what people call "legal RAG" doesn't bother separating those before handing them to a language model.
+The system is built around *ratio decidendi*—the part of a judgment that is the actual binding precedent, as opposed to *obiter* (things said in passing) or a party's own submissions. That distinction is the whole point of this project: a judgment records what counsel argued, what a lower court found, and what the court itself finally held, often in the same paragraph, and most of what people call "legal RAG" doesn't bother separating those before handing them to a language model.
 
 Still actively being worked on. The retrieval pipeline and the measurement discipline behind it are the solid part; the frontend and the full-corpus index are still catching up.
 

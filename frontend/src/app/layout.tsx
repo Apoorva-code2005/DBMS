@@ -22,11 +22,11 @@ const OG_IMAGE = `${SITE_URL}/og.jpg`;
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "Ratio | Indian Legal AI Built on Ratio Decidendi",
-    template: "%s | Ratio",
+    default: "Multilingual Legal Judgment Analysis & Precedent Recommender",
+    template: "%s | Multilingual Legal Judgment Analysis & Precedent Recommender",
   },
   description:
-    "Ratio is an open-source Indian legal research engine that retrieves judicial authority, not just text strings. Ask any legal question and receive grounded, cited answers from 10,588 court judgments across the Indian Supreme Court, High Courts, and Tribunals.",
+    "Multilingual Legal Judgment Analysis & Precedent Recommender is an open-source Indian legal research engine that retrieves judicial authority, not just text strings. Ask any legal question in English or Kannada and receive grounded, cited answers from 10,588 court judgments across the Indian Supreme Court, High Courts, and Tribunals.",
   keywords: [
     "Indian legal AI",
     "RAG legal research",
@@ -45,7 +45,7 @@ export const metadata: Metadata = {
   ],
   authors: [{ name: "Muhammed Rasin", url: "https://github.com/rasinmuhammed" }],
   creator: "Muhammed Rasin",
-  publisher: "Ratio",
+  publisher: "Multilingual Legal Judgment Analysis & Precedent Recommender",
   robots: {
     index: true,
     follow: true,
@@ -61,23 +61,23 @@ export const metadata: Metadata = {
     type: "website",
     locale: "en_IN",
     url: SITE_URL,
-    siteName: "Ratio",
-    title: "Ratio | Indian Legal AI Built on Ratio Decidendi",
+    siteName: "Multilingual Legal Judgment Analysis & Precedent Recommender",
+    title: "Multilingual Legal Judgment Analysis & Precedent Recommender",
     description:
-      "The open-source RAG engine that extracts judicial authority from 10,588 Indian court judgments. 580,939 indexed chunks. 73.5% Recall@5. Built by a developer, measured honestly.",
+      "The open-source bilingual RAG engine that extracts judicial authority from 10,588 Indian court judgments. 580,939 indexed chunks. 73.5% Recall@5. Built from scratch and measured honestly.",
     images: [
       {
         url: OG_IMAGE,
         width: 1920,
         height: 1080,
-        alt: "Ratio - Indian Legal AI. 10,588 Judgments | 580,939 Chunks | 73.5% Recall@5",
+        alt: "Multilingual Legal Judgment Analysis & Precedent Recommender - 10,588 Judgments | 580,939 Chunks | 73.5% Recall@5",
         type: "image/jpeg",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Ratio | Indian Legal AI Built on Ratio Decidendi",
+    title: "Multilingual Legal Judgment Analysis & Precedent Recommender",
     description:
       "Ask any Indian legal question. Get a cited, court-grounded answer from 10,588 judgments. Open source. Every number is measured.",
     images: [OG_IMAGE],
@@ -101,9 +101,9 @@ const jsonLd = {
     {
       "@type": "SoftwareApplication",
       "@id": `${SITE_URL}/#software`,
-      name: "Ratio",
+      name: "Multilingual Legal Judgment Analysis & Precedent Recommender",
       description:
-        "An open-source Indian legal research engine using RAG to extract ratio decidendi from 10,588 court judgments.",
+        "An open-source bilingual Indian legal research engine using RAG to extract binding holdings and recommend precedents from 10,588 court judgments.",
       url: SITE_URL,
       applicationCategory: "LegalApplication",
       operatingSystem: "Web",
@@ -137,10 +137,10 @@ const jsonLd = {
         },
         {
           "@type": "Question",
-          name: "How does Ratio differ from keyword-based legal search?",
+          name: "How does Multilingual Legal Judgment Analysis & Precedent Recommender differ from keyword-based legal search?",
           acceptedAnswer: {
             "@type": "Answer",
-            text: "Conventional search returns documents containing keywords. Ratio uses hybrid retrieval (BM25 plus dense vector search), judicial authority weighting, stance detection to isolate holdings, and an autonomous reasoning agent to synthesize grounded answers with verbatim citations from 580,939 indexed passages.",
+            text: "Conventional search returns documents containing keywords. Multilingual Legal Judgment Analysis & Precedent Recommender uses hybrid retrieval (BM25 plus dense vector search), judicial authority weighting, stance detection to isolate holdings, and an autonomous reasoning agent to synthesize grounded answers with verbatim citations from 580,939 indexed passages.",
           },
         },
         {
@@ -148,12 +148,12 @@ const jsonLd = {
           name: "What courts are covered?",
           acceptedAnswer: {
             "@type": "Answer",
-            text: "Ratio indexes 10,588 judgments from the Supreme Court of India, all major High Courts, and specialised tribunals (NCLT, NCLAT, ITAT), sourced from the OpenNyAI InJudgements dataset.",
+            text: "Multilingual Legal Judgment Analysis & Precedent Recommender indexes 10,588 judgments from the Supreme Court of India, all major High Courts, and specialised tribunals (NCLT, NCLAT, ITAT), sourced from the OpenNyAI InJudgements dataset.",
           },
         },
         {
           "@type": "Question",
-          name: "What retrieval model powers Ratio?",
+          name: "What retrieval model powers Multilingual Legal Judgment Analysis & Precedent Recommender?",
           acceptedAnswer: {
             "@type": "Answer",
             text: "BAAI/bge-small-en-v1.5 for dense retrieval across 580,939 FAISS-indexed chunks, combined with case-sensitive BM25 for statutory citations. A cross-encoder reranker (BAAI/bge-reranker-base) promotes highest-authority passages. This achieves 73.5% Recall@5 and 87.2% MRR on a 313-label benchmark.",
@@ -165,8 +165,8 @@ const jsonLd = {
       "@type": "WebSite",
       "@id": `${SITE_URL}/#website`,
       url: SITE_URL,
-      name: "Ratio",
-      description: "Indian Legal AI Built on Ratio Decidendi",
+      name: "Multilingual Legal Judgment Analysis & Precedent Recommender",
+      description: "Multilingual Legal Judgment Analysis & Precedent Recommender — Indian Legal RAG Engine",
       inLanguage: "en-IN",
     },
   ],

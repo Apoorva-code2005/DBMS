@@ -8,8 +8,9 @@ When `refused` is True:
 """
 from __future__ import annotations
 import logging
+from typing import Literal
 
-from rag.generate import Answer, LLM, answer
+from rag.generate import Answer, LLM, answer, translate_query_to_english
 from rag.retrieve import Result
 
 log = logging.getLogger(__name__)
@@ -51,6 +52,7 @@ def corrective_answer(
     llm: LLM,
     first_pass: Answer,
     k: int = 6,
+    effective_lang: Literal["en", "kn"] = "en",
 ) -> Answer | None:
     """Return a corrected Answer if the first pass refused; None otherwise."""
     if not first_pass.refused:
@@ -58,7 +60,8 @@ def corrective_answer(
         
     log.info("First pass refused. Activating Corrective RAG (CRAG)...")
     
-    sub_queries = decompose_query(query, llm)
+    english_query = translate_query_to_english(query, llm)
+    sub_queries = decompose_query(english_query, llm)
     log.info(f"Decomposed into {len(sub_queries)} sub-queries:")
     for sq in sub_queries:
         log.info(f"  - {sq}")
@@ -82,4 +85,10 @@ def corrective_answer(
     # Sort them by their original retrieval scores to bring best to top
     all_chunks.sort(key=lambda x: x.score, reverse=True)
     
-    return answer(query, _StaticRetriever(all_chunks), llm, k=k)
+    return answer(
+        english_query,
+        _StaticRetriever(all_chunks),
+        llm,
+        k=k,
+        effective_lang=effective_lang,
+    )

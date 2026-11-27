@@ -11,6 +11,7 @@ interface Props {
   status: string;
   refused: boolean;
   isLoading: boolean;
+  effectiveLang?: "en" | "kn";
 }
 
 function CitationBadge({ num, sources }: { num: string, sources?: any[] }) {
@@ -55,14 +56,19 @@ function CitationBadge({ num, sources }: { num: string, sources?: any[] }) {
   );
 }
 
-// Render answer text with interactive citation badges
+// Render answer text with interactive citation badges (supports [1] and [1, 3])
 function renderAnswer(text: string, sources?: any[]) {
-  const parts = text.split(/(\[\d+\])/g);
+  const parts = text.split(/(\[\d+(?:\s*,\s*\d+)*\])/g);
   return parts.map((part, i) => {
-    const match = part.match(/^\[(\d+)\]$/);
+    const match = part.match(/^\[(\d+(?:\s*,\s*\d+)*)\]$/);
     if (match) {
+      const nums = match[1].split(",").map((s) => s.trim()).filter(Boolean);
       return (
-        <CitationBadge key={i} num={match[1]} sources={sources} />
+        <span key={i} className="inline-flex items-center gap-0.5">
+          {nums.map((num, idx) => (
+            <CitationBadge key={`${i}-${idx}`} num={num} sources={sources} />
+          ))}
+        </span>
       );
     }
     // Process markdown bold **text** inline
@@ -196,7 +202,7 @@ function ReasoningIndicator({ status }: { status: string }) {
   );
 }
 
-export function AnswerCanvas({ answer, query, sources, status, refused, isLoading }: Props) {
+export function AnswerCanvas({ answer, query, sources, status, refused, isLoading, effectiveLang = "en" }: Props) {
   const [isEditing, setIsEditing] = useState(false);
   const [editedAnswer, setEditedAnswer] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -279,6 +285,11 @@ export function AnswerCanvas({ answer, query, sources, status, refused, isLoadin
           <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={16} strokeWidth={1.5} />
           <div>
             <p className="text-amber-500/90 text-sm font-medium mb-1">Insufficient source material</p>
+            {effectiveLang === "kn" && (
+              <p className="text-amber-400/90 text-xs leading-relaxed mb-1.5">
+                ಲಭ್ಯವಿರುವ ತೀರ್ಪುಗಳಲ್ಲಿ ಈ ಪ್ರಶ್ನೆಗೆ ಸಾಕಷ್ಟು ಮಾಹಿತಿ ಕಂಡುಬಂದಿಲ್ಲ.
+              </p>
+            )}
             <p className="text-amber-700/70 text-xs leading-relaxed">
               The retrieved passages do not contain enough grounded information to form a reliable answer. Try rephrasing or narrowing your query.
             </p>
@@ -325,7 +336,7 @@ export function AnswerCanvas({ answer, query, sources, status, refused, isLoadin
           className="flex gap-4"
         >
           <div className="w-8 h-8 rounded-full bg-[rgba(229,193,88,0.15)] border border-[var(--color-gold)]/30 flex items-center justify-center shrink-0 mt-1 shadow-[0_0_12px_rgba(229,193,88,0.1)]">
-            <span className="text-[var(--color-gold)] font-bold font-serif text-sm">R</span>
+            <span className="text-[var(--color-gold)] font-bold font-serif text-xs">ML</span>
           </div>
           <div className="answer-prose text-[var(--color-parchment)] text-[0.975rem] leading-[1.9] flex-1">
             <div>{renderAnswerWithThinking(answer, sources)}</div>

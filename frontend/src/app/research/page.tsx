@@ -20,6 +20,68 @@ interface SourceMeta {
 }
 
 type AppState = "idle" | "searching" | "complete";
+type LangMode = "auto" | "en" | "kn";
+
+const LANG_OPTIONS: { value: LangMode; label: string }[] = [
+  { value: "auto", label: "Auto" },
+  { value: "en", label: "English" },
+  { value: "kn", label: "ಕನ್ನಡ" },
+];
+
+const KANNADA_SCRIPT_RE = /[\u0C80-\u0CFF]/;
+
+function LanguageToggle({
+  lang,
+  onChange,
+}: {
+  lang: LangMode;
+  onChange: (mode: LangMode) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Response language"
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        padding: "0.2rem",
+        borderRadius: "0.625rem",
+        background: "rgba(15, 15, 20, 0.75)",
+        border: "1px solid var(--color-graphite-border)",
+        gap: "0.15rem",
+        flexShrink: 0,
+      }}
+    >
+      {LANG_OPTIONS.map((opt) => {
+        const active = lang === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onChange(opt.value)}
+            style={{
+              padding: "0.3rem 0.65rem",
+              borderRadius: "0.45rem",
+              border: "none",
+              cursor: "pointer",
+              fontSize: "0.75rem",
+              fontWeight: active ? 600 : 400,
+              fontFamily: "var(--font-sans)",
+              color: active ? "var(--color-void)" : "var(--color-fog)",
+              background: active ? "var(--color-gold)" : "transparent",
+              transition: "all 0.15s ease",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 
 function InfoTooltip({ title, body }: { title: string; body: string }) {
@@ -74,6 +136,7 @@ export default function Home() {
   const [sources, setSources] = useState<SourceMeta[]>([]);
   const [thoughts, setThoughts] = useState<AgentThought[]>([]);
   const [refused, setRefused] = useState(false);
+  const [lang, setLang] = useState<LangMode>("auto");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -127,7 +190,7 @@ export default function Home() {
 
       try {
         const res = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"}/agent_stream?query=${encodeURIComponent(q)}&k=6`,
+          `${process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000"}/agent_stream?query=${encodeURIComponent(q)}&k=6&lang=${lang}`,
           { signal: abortControllerRef.current.signal }
         );
 
@@ -184,12 +247,17 @@ export default function Home() {
           return;
         }
         console.error(err);
-        setStatusText("Connection error — ensure the Ratio engine is running.");
+        setStatusText("Connection error — ensure the Multilingual Legal Judgment Analysis & Precedent Recommender engine is running.");
         setAppState("idle");
       }
     },
-    [query]
+    [query, lang]
   );
+
+  const effectiveOutputLang: "en" | "kn" =
+    lang === "kn" || (lang === "auto" && KANNADA_SCRIPT_RE.test(submittedQuery))
+      ? "kn"
+      : "en";
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") {
@@ -282,7 +350,11 @@ export default function Home() {
                       handleSubmit();
                     }
                   }}
-                  placeholder="Enter a complex legal scenario, or type a precise citation..."
+                  placeholder={
+                    lang === "kn"
+                      ? "ಕನ್ನಡ ಅಥವಾ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ಕಾನೂನು ಪ್ರಶ್ನೆ ಅಥವಾ citation ನಮೂದಿಸಿ..."
+                      : "Enter a complex legal scenario (English or ಕನ್ನಡ), or type a precise citation..."
+                  }
                   style={{
                     flex: 1, 
                     minHeight: "4rem", // Fill more of the box
@@ -328,6 +400,13 @@ export default function Home() {
                 {/* Hidden submit button for programatic trigger */}
                 <button id="hidden-submit-btn" type="submit" style={{ display: "none" }} />
               </form>
+
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", marginTop: "0.75rem", gap: "0.625rem" }}>
+                <span style={{ fontSize: "0.7rem", letterSpacing: "0.12em", textTransform: "uppercase", color: "var(--color-ash)", fontFamily: "var(--font-mono)" }}>
+                  Language
+                </span>
+                <LanguageToggle lang={lang} onChange={setLang} />
+              </div>
 
               {/* A failed submit resets appState to "idle" (see the catch
                   block in handleSubmit), which is the right recovery so the
@@ -423,7 +502,7 @@ export default function Home() {
                   <span style={{ fontSize: "0.6875rem", letterSpacing: "0.15em", textTransform: "uppercase", color: "var(--color-ivory)", fontFamily: "var(--font-mono)", fontWeight: 600 }}>Engine Capabilities</span>
                 </div>
                 <p style={{ fontSize: "0.875rem", color: "var(--color-parchment)", lineHeight: 1.7, marginBottom: "0.75rem" }}>
-                  Ratio is strictly grounded in the <strong>OpenNyAI InJudgements</strong> dataset, indexing thousands of Supreme Court and High Court cases. It uses a bespoke <strong>Deterministic Query Router</strong> and <strong>Hybrid BM25 Pipeline</strong>.
+                  Multilingual Legal Judgment Analysis &amp; Precedent Recommender is strictly grounded in the <strong>OpenNyAI InJudgements</strong> dataset, indexing thousands of Supreme Court and High Court cases. It uses a bespoke <strong>Deterministic Query Router</strong> and <strong>Hybrid BM25 Pipeline</strong>.
                 </p>
                 <p style={{ fontSize: "0.875rem", color: "var(--color-fog)", lineHeight: 1.7 }}>
                   <strong style={{ color: "var(--color-ivory)" }}>How to test:</strong> You can paste exact legal citations (e.g., <code style={{ color: "var(--color-gold)", background: "rgba(229,193,88,0.1)", padding: "0.1rem 0.3rem", borderRadius: "0.2rem" }}>AIR 1974 SC 224</code>) to see the deterministic router preserve exact capitalization, or ask complex doctrinal questions (e.g., <em style={{ color: "var(--color-ivory)" }}>&quot;Does promissory estoppel apply against the State?&quot;</em>) to trigger the multi-hop dense semantic search.
@@ -431,7 +510,7 @@ export default function Home() {
               </motion.div>
 
               <p style={{ marginTop: "1.25rem", fontSize: "0.75rem", color: "var(--color-ash)", lineHeight: 1.6, textAlign: "center" }}>
-                Ratio is a research and portfolio project, not a lawyer. Answers are generated from a fixed corpus and can be wrong, incomplete, or out of date. Nothing here is legal advice; verify anything that matters against the primary source.
+                Multilingual Legal Judgment Analysis &amp; Precedent Recommender is a research and portfolio project, not a lawyer. Answers are generated from a fixed corpus and can be wrong, incomplete, or out of date. Nothing here is legal advice; verify anything that matters against the primary source.
               </p>
             </motion.div>
           </motion.div>
@@ -495,6 +574,7 @@ export default function Home() {
                   status={statusText}
                   refused={refused}
                   isLoading={appState === "searching"}
+                  effectiveLang={effectiveOutputLang}
                 />
                 {appState === "complete" && answer && !refused && (
                   <p style={{ marginTop: "1.5rem", fontSize: "0.6875rem", color: "var(--color-ash)", lineHeight: 1.6, borderTop: "1px solid var(--color-graphite-border)", paddingTop: "1rem" }}>
@@ -504,24 +584,32 @@ export default function Home() {
               </div>
               {/* Search bar (persistent, compact) */}
               <div style={{ padding: "1rem 2rem 1.5rem", borderTop: "1px solid var(--color-graphite-border)", background: "var(--color-void)" }}>
-                <form onSubmit={handleSubmit} style={{ 
-                  display: "flex", alignItems: "center", width: "100%", padding: "0.75rem 1rem", borderRadius: "0.625rem",
-                  background: "rgba(7, 7, 10, 0.6)", border: "1px solid var(--color-graphite-border)",
-                  boxShadow: "inset 0 1px 0 rgba(255,255,255,0.03)", transition: "border-color 0.2s ease"
-                }}
-                onFocus={(e) => e.currentTarget.style.borderColor = "rgba(229,193,88,0.4)"}
-                onBlur={(e) => e.currentTarget.style.borderColor = "var(--color-graphite-border)"}
-                >
-                  <SearchIcon style={{ color: "var(--color-ash)", flexShrink: 0, marginRight: "0.75rem" }} size={15} strokeWidth={1.5} />
-                  <input
-                    type="text"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    onKeyDown={handleKeyDown}
-                    placeholder="Refine or ask a follow-up..."
-                    style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: "var(--color-ivory)", fontSize: "0.875rem", fontFamily: "var(--font-sans)" }}
-                  />
-                </form>
+                {/* Search bar (persistent, compact) */}
+                <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                  <form onSubmit={handleSubmit} style={{ 
+                    display: "flex", alignItems: "center", flex: 1, minWidth: 0, padding: "0.75rem 1rem", borderRadius: "0.625rem",
+                    background: "rgba(7, 7, 10, 0.6)", border: "1px solid var(--color-graphite-border)",
+                    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.03)", transition: "border-color 0.2s ease"
+                  }}
+                  onFocus={(e) => e.currentTarget.style.borderColor = "rgba(229,193,88,0.4)"}
+                  onBlur={(e) => e.currentTarget.style.borderColor = "var(--color-graphite-border)"}
+                  >
+                    <SearchIcon style={{ color: "var(--color-ash)", flexShrink: 0, marginRight: "0.75rem" }} size={15} strokeWidth={1.5} />
+                    <input
+                      type="text"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      onKeyDown={handleKeyDown}
+                      placeholder={
+                        lang === "kn"
+                          ? "ಕನ್ನಡ ಅಥವಾ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ಮುಂದಿನ ಪ್ರಶ್ನೆ ಕೇಳಿ..."
+                          : "Refine or ask a follow-up..."
+                      }
+                      style={{ flex: 1, background: "transparent", border: "none", outline: "none", color: "var(--color-ivory)", fontSize: "0.875rem", fontFamily: "var(--font-sans)" }}
+                    />
+                  </form>
+                  <LanguageToggle lang={lang} onChange={setLang} />
+                </div>
                 {/* Facet Filters */}
                 <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginTop: "0.75rem", padding: "0 0.25rem" }}>
                   <button className="facet-chip active">

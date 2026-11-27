@@ -24,18 +24,18 @@ from rag.cache import CacheStats
 class FakeCache:
     def __init__(self) -> None:
         self.stats = CacheStats()
-        self.put_calls: list[tuple[str, object]] = []
+        self.put_calls: list[tuple[str, object, str]] = []
         self._canned: object | None = None
 
-    def get(self, query: str):
+    def get(self, query: str, lang: str = "en"):
         if self._canned is not None:
             self.stats.hits += 1
             return self._canned
         self.stats.misses += 1
         return None
 
-    def put(self, query: str, payload) -> None:
-        self.put_calls.append((query, payload))
+    def put(self, query: str, payload, lang: str = "en") -> None:
+        self.put_calls.append((query, payload, lang))
 
     def __len__(self) -> int:
         return 0

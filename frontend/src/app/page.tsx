@@ -27,7 +27,7 @@ const PIPELINE_STEPS = [
 
 const INNOVATIONS = [
   { tag: "SAC", title: "Summary-Augmented Chunking", body: "Every 450-token chunk is automatically prefixed with a machine-generated 3-sentence summary of its parent judgment - preserving the core issue, ruling, and context in every vector embedding. Chunk size was chosen for defensible reasons; it has not itself been swept against the label set, which is recorded rather than implied.", metric: "450 Tokens", metricLabel: "Tokens Per Chunk (SAC-Prefixed)" },
-  { tag: "CS-BM25", title: "Case-Sensitive Tokenisation", body: "Standard LLM tokenizers lowercase all text, destroying citation sensitivity ('AIR' → 'air', 'CrPC' → 'crpc'). Ratio indexes each identifier twice: once atomic and case-preserved, once split into lowercase words, so exact and topical matching share one postings list.", metric: "580,939", metricLabel: "Chunks In The Full Corpus" },
+  { tag: "CS-BM25", title: "Case-Sensitive Tokenisation", body: "Standard LLM tokenizers lowercase all text, destroying citation sensitivity ('AIR' → 'air', 'CrPC' → 'crpc'). Multilingual Legal Judgment Analysis & Precedent Recommender indexes each identifier twice: once atomic and case-preserved, once split into lowercase words, so exact and topical matching share one postings list.", metric: "580,939", metricLabel: "Chunks In The Full Corpus" },
   { tag: "SCO", title: "Enforced Citation Schema", body: "Generation prompts enforce a strict JSON output schema. A claim without a source ID cannot be emitted at all, measured at 0% uncited claims and 91.2% citation precision on a 15-query structured-output benchmark - the schema forces attribution, it does not by itself guarantee the citation is right.", metric: "0%", metricLabel: "Uncited Claims (Structured Output)" },
 ];
 
@@ -94,9 +94,9 @@ function HeroSection() {
       <div className="ratio-container" style={{ position: "relative", zIndex: 10 }}>
         <div className="hero-content">
           <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8 }} className="hero-eyebrow">
-            <span className="label-tag">RATIO DECIDENDI · LEGAL RAG ENGINE</span>
+            <span className="label-tag">MULTILINGUAL LEGAL RAG ENGINE · ENGLISH &amp; ಕನ್ನಡ</span>
           </motion.div>
-          <motion.h1 initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.9, delay: 0.1 }} className="hero-title">Ratio</motion.h1>
+          <motion.h1 initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.9, delay: 0.1 }} className="hero-title" style={{ fontSize: "clamp(2.25rem, 5vw, 4rem)", lineHeight: 1.1 }}>Multilingual Legal Judgment Analysis &amp; Precedent Recommender</motion.h1>
           <motion.p initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.9, delay: 0.2 }} className="hero-subtitle">
             Indian legal AI built not to search text strings, but to extract{" "}
             <span style={{ color: "var(--color-ivory)", fontStyle: "normal", fontWeight: 500 }}>judicial authority &amp; ratio decidendi</span>{" "}
@@ -141,7 +141,7 @@ function RatioDecidendiSection() {
     },
     {
       label: "The binding legal principle",
-      body: "The ratio is the rule the court articulates as the basis of its decision. Under Article 141, every Supreme Court ratio binds all courts in India. This is what Ratio retrieves.",
+      body: "The binding holding is the rule the court articulates as the basis of its decision. Under Article 141, every Supreme Court holding binds all courts in India. This is what Multilingual Legal Judgment Analysis & Precedent Recommender retrieves.",
       color: "var(--color-emerald-bright)",
     },
   ];
@@ -159,7 +159,7 @@ function RatioDecidendiSection() {
               Latin for the legal principle a court articulates when deciding a case. Not the outcome. Not the commentary. The rule that future courts are bound to follow.
             </p>
             <p style={{ color: "var(--color-fog)", fontSize: "1rem", lineHeight: 1.8, fontWeight: 300 }}>
-              Under Article 141 of the Indian Constitution, any ratio declared by the Supreme Court is law across the entire country. This product is named after the thing it actually retrieves.
+              Under Article 141 of the Indian Constitution, any binding holding declared by the Supreme Court is law across the entire country. This system is engineered around extracting those binding holdings and recommending authoritative precedents.
             </p>
           </FadeIn>
           <FadeIn delay={0.2}>
@@ -201,10 +201,10 @@ function EditorialSection() {
           <div style={{ padding: "1.5rem", borderRadius: "0.75rem", border: "1px solid var(--color-graphite-border)", background: "var(--color-graphite-deep)", textAlign: "left", maxWidth: "36rem", margin: "0 auto" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", marginBottom: "0.75rem" }}>
               <span style={{ width: "0.625rem", height: "0.625rem", borderRadius: "9999px", background: "var(--color-gold)", flexShrink: 0 }} />
-              <span className="label-tag" style={{ color: "var(--color-ivory)" }}>RATIO PRINCIPLE</span>
+              <span className="label-tag" style={{ color: "var(--color-ivory)" }}>CORE GROUNDING PRINCIPLE</span>
             </div>
             <p style={{ fontSize: "0.875rem", color: "var(--color-parchment)", lineHeight: 1.7 }}>
-              Disambiguating counsel submission from binding judicial ratio is not an aesthetic preference - it is a structural legal requirement. Ratio\'s stance detection is built around this distinction.
+              Disambiguating counsel submission from binding judicial holding is not an aesthetic preference - it is a structural legal requirement. Multilingual Legal Judgment Analysis &amp; Precedent Recommender&apos;s stance detection is built around this distinction.
             </p>
           </div>
         </FadeIn>
@@ -221,7 +221,7 @@ function ArchitectureSection() {
           <span className="ratio-section-label" style={{ color: "var(--color-gold)" }}>SYSTEM PIPELINE</span>
           <h2 className="ratio-section-title">Five layers of legal precision</h2>
           <p className="ratio-section-body">
-            An interactive map of Ratio&apos;s retrieval pipeline. Use the arrows, the dots, or drag to move through it, click any stage to read the engineering rationale.
+            An interactive map of Multilingual Legal Judgment Analysis &amp; Precedent Recommender&apos;s retrieval pipeline. Use the arrows, the dots, or drag to move through it, click any stage to read the engineering rationale.
           </p>
         </FadeIn>
       </div>

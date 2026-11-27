@@ -1,4 +1,4 @@
-"""FastAPI service for Ratio RAG engine.
+"""FastAPI service for Multilingual Legal Judgment Analysis & Precedent Recommender.
 
 Loads the full index into memory once at startup, eliminating the 85-second 
 penalty on every CLI query. Provides synchronous and streaming (SSE) endpoints.
@@ -12,7 +12,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -27,7 +27,8 @@ from rag.cache import SemanticCache
 from rag.corrective import corrective_answer
 from rag.expand import ParentExpandingRetriever
 from rag.generate import (
-    CONTEXT_BUDGET, SYSTEM_PROMPT, answer, build_prompt, get_llm, parse_answer,
+    CONTEXT_BUDGET, SYSTEM_PROMPT, answer, build_prompt, contains_kannada,
+    get_llm, parse_answer,
 )
 from rag.hybrid import HybridRetriever
 from rag.index_fetch import ensure_index
@@ -95,7 +96,10 @@ async def lifespan(app: FastAPI):
     )
     yield
 
-app = FastAPI(title="Ratio RAG API", lifespan=lifespan)
+app = FastAPI(
+    title="Multilingual Legal Judgment Analysis & Precedent Recommender",
+    lifespan=lifespan,
+)
 
 # Wildcard by default so local development (frontend on any localhost port)
 # never needs configuring. Once a deploy target has a real frontend origin,
@@ -150,6 +154,7 @@ class QueryRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
     k: int = Field(default=6, ge=1, le=20)
     stance_notes: bool = True
+    lang: Literal["auto", "en", "kn"] = "auto"
 
 class CorrectionRequest(BaseModel):
     query: str
@@ -201,7 +206,12 @@ async def query_endpoint(req: QueryRequest):
     # per-parameter memoizer. Two requests for the same question with
     # different k could share a cached answer generated at a different k;
     # documented here rather than silently assumed correct.
-    cached = state.cache.get(req.query)
+    effective_lang: Literal["en", "kn"] = (
+        "kn"
+        if (req.lang == "kn" or (req.lang == "auto" and contains_kannada(req.query)))
+        else "en"
+    )
+    cached = state.cache.get(req.query, lang=effective_lang)
     if cached is not None:
         return cached
 
@@ -216,7 +226,8 @@ async def query_endpoint(req: QueryRequest):
             state.retriever,
             state.llm,
             k=req.k,
-            stance_notes=req.stance_notes
+            stance_notes=req.stance_notes,
+            effective_lang=effective_lang,
         )
     except (RuntimeError, httpx.HTTPError) as exc:
         # Every provider in generate.py raises RuntimeError once its own
@@ -237,7 +248,14 @@ async def query_endpoint(req: QueryRequest):
     t1 = time.time()
     if result.refused:
         logger.info("First pass refused. Activating CRAG...")
-        crag_result = corrective_answer(req.query, state.retriever, state.llm, result, k=req.k)
+        crag_result = corrective_answer(
+            req.query,
+            state.retriever,
+            state.llm,
+            result,
+            k=req.k,
+            effective_lang=effective_lang,
+        )
         if crag_result and not crag_result.refused:
             result = crag_result
             crag_used = True
@@ -269,7 +287,8 @@ async def query_endpoint(req: QueryRequest):
         truncated=result.truncated,
         retriever_ms=retriever_ms,
         generation_ms=generation_ms,
-        llm_model=getattr(state.llm, "model", "unknown")
+        llm_model=getattr(state.llm, "model", "unknown"),
+        lang=effective_lang,
     )
     
     response = AnswerResponse(
@@ -280,7 +299,7 @@ async def query_endpoint(req: QueryRequest):
         cited_source_indices=result.cited,
         crag_used=crag_used
     )
-    state.cache.put(req.query, response)
+    state.cache.put(req.query, response, lang=effective_lang)
     return response
 
 @app.get("/stream", dependencies=[Depends(_rate_limit)])
@@ -371,12 +390,23 @@ async def stream_endpoint(request: Request, query: str, k: int = 6, stance_notes
     return EventSourceResponse(event_generator())
 
 @app.get("/agent_stream", dependencies=[Depends(_rate_limit)])
-async def agent_stream_endpoint(request: Request, query: str, k: int = 6):
+async def agent_stream_endpoint(
+    request: Request,
+    query: str,
+    k: int = 6,
+    lang: Literal["auto", "en", "kn"] = "auto",
+):
     """SSE streaming endpoint for the Autonomous LegalAgent."""
     if not query or not query.strip():
         raise HTTPException(status_code=400, detail="query must not be empty")
     if not 1 <= k <= 20:
         raise HTTPException(status_code=400, detail="k must be between 1 and 20")
+
+    effective_lang: Literal["en", "kn"] = (
+        "kn"
+        if (lang == "kn" or (lang == "auto" and contains_kannada(query)))
+        else "en"
+    )
 
     async def event_generator():
         # A cache hit skips the agent loop entirely: no retrieval, no
@@ -386,8 +416,8 @@ async def agent_stream_endpoint(request: Request, query: str, k: int = 6):
         # queries to embedding similarity above a conservative threshold,
         # specifically so a citation query is never served another
         # citation's cached answer just because the two embed similarly.
-        cached = state.cache.get(query)
-        if cached is not None:
+        cached = state.cache.get(query, lang=effective_lang)
+        if isinstance(cached, dict) and "answer" in cached:
             yield {
                 "event": "status",
                 "data": json.dumps({"message": "Served from cache."})
@@ -406,7 +436,13 @@ async def agent_stream_endpoint(request: Request, query: str, k: int = 6):
             }
             return
 
-        agent = LegalAgent(state.llm, state.retriever, k=k)
+        t0 = time.time()
+        agent = LegalAgent(
+            state.llm,
+            state.retriever,
+            k=k,
+            effective_lang=effective_lang,
+        )
 
         yield {
             "event": "status",
@@ -415,7 +451,7 @@ async def agent_stream_endpoint(request: Request, query: str, k: int = 6):
 
         final_answer = ""
         try:
-            for event in agent.stream(query):
+            for event in agent.stream(query, effective_lang=effective_lang):
                 if await request.is_disconnected():
                     break
 
@@ -507,12 +543,31 @@ async def agent_stream_endpoint(request: Request, query: str, k: int = 6):
         # or partial result would mean the next matching query gets
         # served that failure instead of a fresh attempt.
         if final_answer:
-            state.cache.put(query, {
-                "answer": final_answer,
-                "sources": sources_meta,
-                "refused": refused,
-                "invalid_citations": invalid_citations,
-            })
+            total_ms = int((time.time() - t0) * 1000)
+            log_request(
+                query=query,
+                route=classify(query),
+                refused=refused,
+                n_sources=len(sources_meta),
+                n_cited=len(cited),
+                invalid_cites=invalid_citations,
+                score_gap=0.0,
+                truncated=False,
+                retriever_ms=0,
+                generation_ms=total_ms,
+                llm_model=getattr(state.llm, "model", "unknown"),
+                lang=effective_lang,
+            )
+            state.cache.put(
+                query,
+                {
+                    "answer": final_answer,
+                    "sources": sources_meta,
+                    "refused": refused,
+                    "invalid_citations": invalid_citations,
+                },
+                lang=effective_lang,
+            )
 
         yield {
             "event": "sources",

@@ -39,9 +39,16 @@ def _connect() -> sqlite3.Connection:
             truncated INTEGER,
             retriever_ms INTEGER,
             generation_ms INTEGER,
-            llm_model TEXT
+            llm_model TEXT,
+            lang TEXT DEFAULT 'en'
         )
     """)
+    columns = {
+        row[1]
+        for row in conn.execute("PRAGMA table_info(request_log)").fetchall()
+    }
+    if "lang" not in columns:
+        conn.execute("ALTER TABLE request_log ADD COLUMN lang TEXT DEFAULT 'en'")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS agent_sessions (
             session_id TEXT PRIMARY KEY,
@@ -82,6 +89,7 @@ def log_request(
     retriever_ms: int,
     generation_ms: int,
     llm_model: str,
+    lang: str = "en",
 ) -> None:
     """Append a single request log to the database."""
     with _connect() as conn:
@@ -89,9 +97,9 @@ def log_request(
             INSERT INTO request_log (
                 ts, query, route, refused, n_sources, n_cited,
                 invalid_cites, score_gap, truncated, retriever_ms,
-                generation_ms, llm_model
+                generation_ms, llm_model, lang
             ) VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             )
         """, (
             time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -105,7 +113,8 @@ def log_request(
             int(truncated),
             retriever_ms,
             generation_ms,
-            llm_model
+            llm_model,
+            lang,
         ))
 
 def save_session(session_id: str, messages: list[dict]) -> None:

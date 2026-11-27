@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og";
 
 export const runtime = "edge";
-export const alt = "Ratio — Indian Legal AI Built on Ratio Decidendi";
+export const alt = "Multilingual Legal Judgment Analysis & Precedent Recommender";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -53,14 +53,14 @@ export default async function OGImage() {
           <div style={{ display: "flex", alignItems: "baseline", gap: "2px" }}>
             <span
               style={{
-                fontSize: "52px",
+                fontSize: "28px",
                 fontWeight: "300",
                 color: "#F4F2EB",
-                letterSpacing: "-1px",
+                letterSpacing: "-0.5px",
                 fontFamily: "Georgia, serif",
               }}
             >
-              Ratio
+              Multilingual Legal Judgment Analysis &amp; Precedent Recommender
             </span>
             <span
               style={{
@@ -119,7 +119,7 @@ export default async function OGImage() {
               textTransform: "uppercase",
             }}
           >
-            RATIO DECIDENDI · LEGAL RAG ENGINE
+            MULTILINGUAL LEGAL RAG ENGINE · ENGLISH &amp; KANNADA
           </span>
           <div
             style={{

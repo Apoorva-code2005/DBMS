@@ -58,6 +58,7 @@ class CacheEntry:
     query: str
     kind: str
     payload: Any
+    lang: str = "en"
     embedding: np.ndarray | None = None
     created: float = field(default_factory=time.time)
 
@@ -100,24 +101,35 @@ class SemanticCache:
         self._entries: list[CacheEntry] = []
         self.stats = CacheStats()
 
-    def get(self, query: str) -> Any | None:
+    def get(self, query: str, lang: str = "en") -> Any | None:
         kind = classify(query)
-        hit = self._get_identifier(query) if kind == "identifier" else self._get_conceptual(query)
+        hit = (
+            self._get_identifier(query, lang=lang)
+            if kind == "identifier"
+            else self._get_conceptual(query, lang=lang)
+        )
         if hit is None:
             self.stats.misses += 1
         else:
             self.stats.hits += 1
         return hit
 
-    def _get_identifier(self, query: str) -> Any | None:
+    def _get_identifier(self, query: str, lang: str = "en") -> Any | None:
         target = _normalise(query)
         for entry in self._entries:
-            if entry.kind == "identifier" and _normalise(entry.query) == target:
+            if (
+                entry.lang == lang
+                and entry.kind == "identifier"
+                and _normalise(entry.query) == target
+            ):
                 return entry.payload
         return None
 
-    def _get_conceptual(self, query: str) -> Any | None:
-        candidates = [e for e in self._entries if e.kind == "conceptual"]
+    def _get_conceptual(self, query: str, lang: str = "en") -> Any | None:
+        candidates = [
+            e for e in self._entries
+            if e.lang == lang and e.kind == "conceptual"
+        ]
         if not candidates:
             return None
         query_vec = self._embedder.embed_query(query)
@@ -135,11 +147,17 @@ class SemanticCache:
             return best_entry.payload
         return None
 
-    def put(self, query: str, payload: Any) -> None:
+    def put(self, query: str, payload: Any, lang: str = "en") -> None:
         kind = classify(query)
         embedding = None if kind == "identifier" else self._embedder.embed_query(query)
         self._entries.append(
-            CacheEntry(query=query, kind=kind, payload=payload, embedding=embedding)
+            CacheEntry(
+                query=query,
+                kind=kind,
+                payload=payload,
+                lang=lang,
+                embedding=embedding,
+            )
         )
         if len(self._entries) > self._max_entries:
             self._entries.pop(0)

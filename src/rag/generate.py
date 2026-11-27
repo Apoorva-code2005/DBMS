@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
-from typing import Protocol
+from typing import Literal, Protocol
 
 import httpx
 
@@ -62,6 +62,85 @@ IFM_URL = "https://api.ifm.ai/v1/chat/completions"
 IFM_MODEL = os.environ.get("IFM_MODEL", "IFM/K2-Horizon-375B-A23B")
 
 _THINK_RE = re.compile(r"<think>.*?</think>", re.S)
+_KANNADA_RE = re.compile(r"[\u0C80-\u0CFF]")
+_KANNADA_DIGITS = str.maketrans("೦೧೨೩೪೫೬೭೮೯", "0123456789")
+_BRACKET_KANNADA_DIGITS_RE = re.compile(r"\[[\s\d೦-೯,]+\]")
+
+EffectiveLang = Literal["en", "kn"]
+LangParam = Literal["auto", "en", "kn"]
+
+
+def contains_kannada(text: str) -> bool:
+    """Return True if `text` contains any character in the Kannada Unicode block."""
+    return bool(_KANNADA_RE.search(text))
+
+
+def resolve_effective_lang(query: str, lang: LangParam = "auto") -> EffectiveLang:
+    """Resolve user-selected language mode ('auto' | 'en' | 'kn') to 'en' or 'kn'."""
+    if lang == "kn" or (lang == "auto" and contains_kannada(query)):
+        return "kn"
+    return "en"
+
+
+def translate_query_to_english(query: str, llm: LLM) -> str:
+    """Translate a Kannada legal query to clear legal English for retrieval.
+
+    Returns `query` unchanged (zero LLM calls) when no Kannada script is
+    detected. Preserves English case names, section numbers, dates, and
+    AIR/SCC citations verbatim.
+    """
+    if not contains_kannada(query):
+        return query
+    system = (
+        "You translate Indian legal research queries from Kannada to clear, "
+        "precise legal English for searching an English court-judgment index.\n"
+        "Rules:\n"
+        "- Preserve any English case names, Section/Article/Order/Rule numbers, "
+        "dates, and law report citations (such as AIR, SCC, SCR, CrLJ) verbatim.\n"
+        "- Output ONLY the translated English query with no explanation or quotes."
+    )
+    translated = llm.complete(system, query).strip()
+    return translated or query
+
+
+def _normalize_bracket_digits(text: str) -> str:
+    """Ensure digits inside citation brackets `[...]` remain ASCII digits."""
+    return _BRACKET_KANNADA_DIGITS_RE.sub(
+        lambda m: m.group(0).translate(_KANNADA_DIGITS),
+        text,
+    )
+
+
+def translate_answer_to_kannada(text: str, llm: LLM) -> str:
+    """Translate a grounded English legal answer into formal, clear Kannada.
+
+    Preserves the exact refusal sentinel `INSUFFICIENT_CONTEXT` unchanged, keeps
+    all `[n]` / `[n, m]` citation markers in ASCII digits and square brackets,
+    and retains English case names, statutory identifiers, and law report
+    citations in English script alongside the Kannada explanation.
+    """
+    stripped = text.strip()
+    if not stripped or stripped == REFUSAL:
+        return REFUSAL if stripped == REFUSAL else text
+    system = (
+        "You translate grounded legal answers about Indian court judgments "
+        "from English into formal, clear Kannada.\n"
+        "Strictly obey these rules:\n"
+        "1. Preserve every citation marker like [1], [2], [1, 3] in exact ASCII "
+        "digits and square brackets. NEVER convert numbers inside [...] to "
+        "Kannada numerals and NEVER drop or reorder square brackets.\n"
+        "2. Keep case names (e.g., \"Kesavananda Bharati v. State of Kerala\"), "
+        "statutory identifiers (e.g., \"Section 302 IPC\", \"Order 39 Rule 1 CPC\"), "
+        "and law report citations (e.g., \"AIR 1973 SC 1461\") in English script "
+        "alongside the Kannada explanation.\n"
+        "3. Do not add new facts, legal claims, or citations not present in the "
+        "English text.\n"
+        "4. Output ONLY the Kannada translation with no preamble or commentary."
+    )
+    translated = llm.complete(system, text).strip()
+    if not translated:
+        return text
+    return _normalize_bracket_digits(translated)
 
 # Measured in whatever unit the injected `length` function returns. Pass
 # token_length(model) and this means tokens; the default len() means
@@ -1141,18 +1220,20 @@ def answer(
     length: Callable[[str], int] = len,
     stance_notes: bool = True,
     precision_reminder: bool = False,
+    effective_lang: EffectiveLang = "en",
 ) -> Answer:
     if not query or not query.strip():
         raise ValueError("query must not be empty")
 
-    chunks = retriever.search(query, k=k)
+    english_query = translate_query_to_english(query, llm)
+    chunks = retriever.search(english_query, k=k)
 
     # Logged, not enforced. Measured separation between a relevant query and
     # nonsense was 0.203 vs 0.120: directionally right, too noisy to gate on.
     scores = [c.score for c in chunks]
     gap = (max(scores) - median(scores)) if scores else 0.0
 
-    prompt, used = build_prompt(query, chunks, budget=budget, length=length,
+    prompt, used = build_prompt(english_query, chunks, budget=budget, length=length,
                                 stance_notes=stance_notes,
                                 precision_reminder=precision_reminder)
     # The system prompt moves with the flag. Toggling only the per-source notes
@@ -1160,6 +1241,8 @@ def answer(
     # the comparison measures nothing.
     system = SYSTEM_PROMPT if stance_notes else SYSTEM_PROMPT_PLAIN
     text = llm.complete(system, prompt)
+    if effective_lang == "kn" and not text.strip().startswith(REFUSAL):
+        text = translate_answer_to_kannada(text, llm)
     refused, cited, invalid = parse_answer(text, len(used))
 
     if invalid:
@@ -1189,6 +1272,7 @@ def answer_structured(
     budget: int = CONTEXT_BUDGET,
     length: Callable[[str], int] = len,
     stance_notes: bool = True,
+    effective_lang: EffectiveLang = "en",
 ) -> Answer:
     """Same contract as answer(), an Answer with the same fields, built by a
     different route: GROUNDED_ANSWER_SCHEMA constrains the model to return
@@ -1204,13 +1288,14 @@ def answer_structured(
     if not query or not query.strip():
         raise ValueError("query must not be empty")
 
-    chunks = retriever.search(query, k=k)
+    english_query = translate_query_to_english(query, llm)
+    chunks = retriever.search(english_query, k=k)
     scores = [c.score for c in chunks]
     gap = (max(scores) - median(scores)) if scores else 0.0
 
     # cite_reminder=False: see build_prompt's docstring. The schema is the
     # instruction now, a free-text bracket reminder would contradict it.
-    prompt, used = build_prompt(query, chunks, budget=budget, length=length,
+    prompt, used = build_prompt(english_query, chunks, budget=budget, length=length,
                                 stance_notes=stance_notes, cite_reminder=False)
     system = SYSTEM_PROMPT if stance_notes else SYSTEM_PROMPT_PLAIN
     result = llm.complete_structured(system, prompt, GROUNDED_ANSWER_SCHEMA)
@@ -1229,6 +1314,8 @@ def answer_structured(
         for i in ids:
             if i not in seen:
                 seen.append(i)
+        if effective_lang == "kn" and not refused:
+            claim_text = translate_answer_to_kannada(claim_text, llm)
         blocks.append(f"{claim_text} [{', '.join(str(i) for i in ids)}]")
 
     cited = [i for i in seen if 1 <= i <= n_sources]

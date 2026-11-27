@@ -89,7 +89,7 @@ export default function ArchitecturePage() {
                 Interactive Pipeline
               </h1>
               <p style={{ color: "var(--color-parchment)", fontSize: "0.95rem", lineHeight: 1.6 }}>
-                The core execution flow of the Ratio agent. Click any node in the graph below to inspect its operational logic and data transformations.
+                The core execution flow of the Multilingual Legal Judgment Analysis &amp; Precedent Recommender agent. Click any node in the graph below to inspect its operational logic and data transformations.
               </p>
             </div>
             <div style={{ height: "60vh", minHeight: "500px", borderRadius: "12px", border: "1px solid var(--color-graphite-border)", overflow: "hidden", background: "var(--color-void)" }}>

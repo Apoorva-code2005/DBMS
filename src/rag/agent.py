@@ -9,11 +9,19 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
-from rag.generate import CONTEXT_BUDGET, LLM, SYSTEM_PROMPT, CITE_REMINDER
+from rag.generate import (
+    CITE_REMINDER,
+    CONTEXT_BUDGET,
+    LLM,
+    REFUSAL,
+    SYSTEM_PROMPT,
+    translate_answer_to_kannada,
+    translate_query_to_english,
+)
 from rag.retrieve import Result
 from rag.stance import classify as stance_of
 from rag.graph import GraphDB
@@ -115,11 +123,13 @@ class LegalAgent:
         retriever: Any,
         k: int = 6,
         budget: int = CONTEXT_BUDGET,
+        effective_lang: Literal["en", "kn"] = "en",
     ):
         self.llm = llm
         self.retriever = retriever
         self.k = k
         self.budget = budget
+        self.effective_lang: Literal["en", "kn"] = effective_lang
         self.messages: list[dict] = [
             {"role": "system", "content": AGENT_SYSTEM_PROMPT + CITE_REMINDER}
         ]
@@ -244,9 +254,28 @@ class LegalAgent:
         msg = self.llm.chat(synth_messages, tools=None)
         return (msg.get("content") or "").strip()
 
-    def stream(self, user_query: str):
+    def _finalize_answer(
+        self,
+        text: str,
+        target_lang: Literal["en", "kn"],
+    ) -> str:
+        """Translate a non-refused English final answer into Kannada when requested."""
+        stripped = text.strip()
+        if target_lang == "kn" and stripped and not stripped.startswith(REFUSAL):
+            return translate_answer_to_kannada(text, self.llm)
+        return text
+
+    def stream(
+        self,
+        user_query: str,
+        effective_lang: Literal["en", "kn"] | None = None,
+    ):
         """Executes the autonomous reasoning loop and yields events."""
-        self.messages.append({"role": "user", "content": user_query})
+        target_lang: Literal["en", "kn"] = (
+            self.effective_lang if effective_lang is None else effective_lang
+        )
+        english_query = translate_query_to_english(user_query, self.llm)
+        self.messages.append({"role": "user", "content": english_query})
         
         # Guard against infinite loops
         max_turns = 5
@@ -259,7 +288,9 @@ class LegalAgent:
             # On the final turn, synthesize directly without tool calling so
             # the model cannot keep searching or fail JSON tool serialization.
             if turn == max_turns - 1:
-                final_answer = self._synthesize_plain_answer(user_query)
+                final_answer = self._finalize_answer(
+                    self._synthesize_plain_answer(english_query), target_lang
+                )
                 yield {"type": "final_answer", "content": final_answer}
                 return
 
@@ -276,7 +307,9 @@ class LegalAgent:
                         "to direct synthesis.",
                         exc.response.text[:200],
                     )
-                    final_answer = self._synthesize_plain_answer(user_query)
+                    final_answer = self._finalize_answer(
+                        self._synthesize_plain_answer(english_query), target_lang
+                    )
                     yield {"type": "final_answer", "content": final_answer}
                     return
                 raise
@@ -349,7 +382,9 @@ class LegalAgent:
                         })
                         
                     elif tool_call["function"]["name"] == "submit_final_answer":
-                        final_answer = args.get("final_answer", "")
+                        final_answer = self._finalize_answer(
+                            args.get("final_answer", ""), target_lang
+                        )
                         self.messages.append({
                             "role": "tool",
                             "tool_call_id": tool_call["id"],
@@ -365,7 +400,10 @@ class LegalAgent:
             # sources, accept it instead of wasting extra turns retrying.
             plain_content = (response_msg.get("content") or "").strip()
             if plain_content and self.all_sources:
-                yield {"type": "final_answer", "content": plain_content}
+                yield {
+                    "type": "final_answer",
+                    "content": self._finalize_answer(plain_content, target_lang),
+                }
                 return
 
             # If no sources have been gathered yet, nudge it to search first.
