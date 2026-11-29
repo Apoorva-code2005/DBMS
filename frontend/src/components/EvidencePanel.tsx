@@ -1,35 +1,39 @@
 "use client";
 
 import { motion, AnimatePresence } from "framer-motion";
-import { ExternalLink } from "lucide-react";
-import { useState } from "react";
-
-interface SourceMeta {
-  index: number;
-  court: string;
-  title: string;
-  url?: string;
-  // Added alongside the citation-signal card: the same stance/authority
-  // data ask.py has always printed to a terminal (rag/stance.py,
-  // metadata.cited_by), now reaching the web UI. "cited" answers the
-  // question a plain source list can't: of the sources retrieved, which
-  // ones did the model actually rely on for this answer, per
-  // rag.generate.parse_answer against the same [n] markers scored for
-  // citation precision.
-  cited_by?: number;
-  stance?: "holding" | "argument" | "both" | "neither" | string;
-  cited?: boolean;
-}
+import {
+  ExternalLink,
+  Search,
+  X,
+  Gavel,
+  ChevronDown,
+  ChevronUp,
+  Filter,
+} from "lucide-react";
+import { useState, useMemo, useEffect, useRef } from "react";
+import {
+  SourceMeta,
+  CourtTierKey,
+  StanceFilterKey,
+  classifyCourtTier,
+  normalizeStanceBucket,
+} from "@/types/research";
 
 interface Props {
   sources: SourceMeta[];
   isLoading: boolean;
   sourceCount: number;
+  activeCourtFilter?: string | null;
+  activeJudgeFilter?: string | null;
+  onClearActiveFilter?: () => void;
+  onSelectJudge?: (judgeName: string) => void;
+  selectedCourtTiers?: CourtTierKey[];
+  stanceFilter?: StanceFilterKey;
+  highlightedSourceId?: number | null;
 }
 
-// Determine authority tier from court name
 function getAuthorityTier(court: string): "supreme" | "high" | "tribunal" {
-  const c = court.toLowerCase();
+  const c = (court || "").toLowerCase();
   if (c.includes("supreme")) return "supreme";
   if (c.includes("high court")) return "high";
   return "tribunal";
@@ -38,120 +42,298 @@ function getAuthorityTier(court: string): "supreme" | "high" | "tribunal" {
 const AUTHORITY_CONFIG = {
   supreme: {
     label: "Supreme Court",
-    colorValue: "var(--color-gold)",
-    barColorValue: "var(--color-gold)",
-    cardClass: "citation-card citation-card-supreme",
+    colorValue: "#EAB308",
+    barColorValue: "#EAB308",
     bars: 3,
   },
   high: {
     label: "High Court",
-    colorValue: "var(--color-emerald)",
-    barColorValue: "var(--color-emerald)",
-    cardClass: "citation-card",
+    colorValue: "#429B6C",
+    barColorValue: "#429B6C",
     bars: 2,
   },
   tribunal: {
-    label: "Tribunal / Other",
-    colorValue: "var(--color-fog)",
-    barColorValue: "var(--color-mist)",
-    cardClass: "citation-card",
+    label: "Tribunal / District",
+    colorValue: "#A09F95",
+    barColorValue: "#71717A",
     bars: 1,
   },
 };
 
-const STANCE_CONFIG: Record<string, { label: string; color: string }> = {
-  holding: { label: "Holding", color: "var(--color-emerald)" },
-  argument: { label: "Argument", color: "var(--color-gold)" },
-  both: { label: "Holding + Argument", color: "var(--color-emerald)" },
-  neither: { label: "Procedural", color: "var(--color-ash)" },
+const STANCE_BADGE: Record<
+  string,
+  { label: string; color: string; bg: string; border: string }
+> = {
+  holding: {
+    label: "Holding",
+    color: "#34D399",
+    bg: "rgba(16, 185, 129, 0.14)",
+    border: "rgba(16, 185, 129, 0.35)",
+  },
+  both: {
+    label: "Holding + Arg",
+    color: "#34D399",
+    bg: "rgba(16, 185, 129, 0.14)",
+    border: "rgba(16, 185, 129, 0.35)",
+  },
+  argument: {
+    label: "Argument",
+    color: "#FBBF24",
+    bg: "rgba(245, 158, 11, 0.14)",
+    border: "rgba(245, 158, 11, 0.35)",
+  },
+  neither: {
+    label: "Procedural",
+    color: "#94A3B8",
+    bg: "rgba(148, 163, 184, 0.12)",
+    border: "rgba(148, 163, 184, 0.28)",
+  },
 };
 
-function CitationCard({ source, delay }: { source: SourceMeta; delay: number }) {
+function CitationCard({
+  source,
+  isHighlighted,
+  onSelectJudge,
+}: {
+  source: SourceMeta;
+  isHighlighted: boolean;
+  onSelectJudge?: (judgeName: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isHighlighted && cardRef.current) {
+      cardRef.current.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [isHighlighted]);
+
   const tier = getAuthorityTier(source.court);
   const cfg = AUTHORITY_CONFIG[tier];
-  const stance = source.stance ? STANCE_CONFIG[source.stance] : undefined;
-  // "cited" is only meaningful once the model has actually answered - a
-  // source list that arrives before a `cited` field exists (the plain
-  // /stream endpoint, or an older cached response) should not visually
-  // dim every card, so undefined reads as "not yet known", not "unused".
+  const stanceKey = (source.stance || "neither").toLowerCase();
+  const stance = STANCE_BADGE[stanceKey] || STANCE_BADGE.neither;
   const notCited = source.cited === false;
 
   return (
-    <motion.a
-      href={source.url || "#"}
-      target="_blank"
-      rel="noopener noreferrer"
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: notCited ? 0.5 : 1, y: 0 }}
-      transition={{ duration: 0.55, delay, ease: [0.16, 1, 0.3, 1] }}
-      whileHover={{ y: -3, opacity: 1, transition: { duration: 0.25, ease: "easeOut" } }}
-      className={cfg.cardClass}
-      style={{ textDecoration: "none", display: "block", marginBottom: "0.5rem" }}
+    <motion.div
+      ref={cardRef}
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: notCited && !isHighlighted ? 0.62 : 1, y: 0 }}
+      transition={{ duration: 0.25 }}
+      className="rounded-xl transition-all"
+      style={{
+        flexShrink: 0,
+        backgroundColor: "#121317",
+        border: isHighlighted
+          ? "1px solid rgba(234, 179, 8, 0.85)"
+          : tier === "supreme"
+          ? "1px solid rgba(234, 179, 8, 0.25)"
+          : "1px solid rgba(255, 255, 255, 0.08)",
+        boxShadow: isHighlighted
+          ? "0 0 0 2px rgba(234, 179, 8, 0.22), 0 12px 28px rgba(0,0,0,0.6)"
+          : "0 4px 16px rgba(0, 0, 0, 0.3)",
+        padding: "0.95rem 1rem",
+      }}
       title={notCited ? "Retrieved, but not cited in the answer" : undefined}
     >
-      <div style={{ padding: "1.25rem" }}>
-        {/* Header row */}
-        <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "0.75rem", marginBottom: "1rem" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.625rem" }}>
-            {/* Authority bars */}
-            <div style={{ display: "flex", alignItems: "flex-end", gap: "3px" }}>
-              {[1, 2, 3].map((bar) => (
-                <div
-                  key={bar}
-                  style={{
-                    width: "3px", borderRadius: "9999px", height: `${bar * 5 + 4}px`,
-                    background: bar <= cfg.bars ? cfg.barColorValue : "var(--color-graphite-border)"
-                  }}
-                />
-              ))}
-            </div>
-            <span style={{ fontSize: "0.625rem", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.18em", color: cfg.colorValue }}>
-              {source.court || cfg.label}
-            </span>
+      {/* Separated Uppercase Court Header */}
+      <div
+        className="flex items-start justify-between border-b border-white/[0.06]"
+        style={{ gap: "0.5rem", paddingBottom: "0.6rem", marginBottom: "0.65rem" }}
+      >
+        <div className="flex items-center min-w-0" style={{ gap: "0.5rem" }}>
+          <div className="flex items-end shrink-0" style={{ gap: "2px" }}>
+            {[1, 2, 3].map((bar) => (
+              <div
+                key={bar}
+                style={{
+                  width: "3px",
+                  borderRadius: "9999px",
+                  height: `${bar * 4 + 3}px`,
+                  backgroundColor:
+                    bar <= cfg.bars
+                      ? cfg.barColorValue
+                      : "rgba(255, 255, 255, 0.12)",
+                }}
+              />
+            ))}
           </div>
-          <span style={{ flexShrink: 0, fontFamily: "var(--font-mono)", fontSize: "0.625rem", color: "var(--color-ash)", background: "var(--color-graphite-mid)", padding: "0.25rem 0.5rem", borderRadius: "0.375rem" }}>
-            [{source.index}]
+          <span
+            className="text-[10px] font-mono font-semibold uppercase tracking-[0.14em] truncate"
+            style={{ color: cfg.colorValue }}
+          >
+            {source.court || cfg.label}
           </span>
         </div>
 
-        {/* Case title */}
-        <h3 style={{ fontFamily: "var(--font-serif)", fontSize: "0.95rem", lineHeight: 1.55, color: "var(--color-ivory)", margin: "0 0 1rem 0", paddingRight: "0.5rem", fontWeight: 400 }}>
-          {source.title || "Untitled Document"}
-        </h3>
-
-        {/* Signal row: stance + authority count, the same data ask.py
-            has always printed to a terminal, given real visual weight */}
-        {(stance || typeof source.cited_by === "number") && (
-          <div style={{ display: "flex", alignItems: "center", gap: "0.625rem", marginBottom: "1rem" }}>
-            {stance && (
-              <span style={{ fontSize: "0.6875rem", fontWeight: 600, color: stance.color, background: `color-mix(in srgb, ${stance.color} 14%, transparent)`, padding: "0.2rem 0.5rem", borderRadius: "0.3rem", letterSpacing: "0.02em" }}>
-                {stance.label}
-              </span>
-            )}
-            {typeof source.cited_by === "number" && (
-              <span style={{ fontSize: "0.6875rem", color: "var(--color-ash)", fontFamily: "var(--font-mono)" }}>
-                cited by {source.cited_by} judgment{source.cited_by === 1 ? "" : "s"}
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* Footer */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: "1rem", borderTop: "1px solid var(--color-graphite-border)" }}>
-          <div style={{ fontSize: "0.625rem", textTransform: "uppercase", letterSpacing: "0.1em", fontWeight: 500, color: cfg.colorValue, opacity: 0.6 }}>
-            {tier === "supreme" ? "Binding Precedent" : tier === "high" ? "Persuasive Authority" : "Tribunal Decision"}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            {source.cited === true && (
-              <span style={{ fontSize: "0.5625rem", textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 600, color: "var(--color-emerald)" }}>
-                Cited in answer
-              </span>
-            )}
-            <ExternalLink size={12} style={{ color: "var(--color-ash)" }} strokeWidth={1.5} />
-          </div>
+        <div className="flex items-center shrink-0" style={{ gap: "0.35rem" }}>
+          {typeof source.authority_weight === "number" && (
+            <span
+              className="font-mono text-[10px] rounded border"
+              style={{
+                padding: "0.1rem 0.35rem",
+                backgroundColor: "rgba(234, 179, 8, 0.1)",
+                borderColor: "rgba(234, 179, 8, 0.28)",
+                color: "#FACC15",
+              }}
+            >
+              {source.authority_weight.toFixed(2)}×
+            </span>
+          )}
+          <span
+            className="font-mono text-[10px] font-semibold rounded"
+            style={{
+              padding: "0.12rem 0.42rem",
+              backgroundColor: "rgba(50, 86, 150, 0.28)",
+              border: "1px solid rgba(88, 130, 199, 0.38)",
+              color: "#A3C2F0",
+            }}
+          >
+            [{source.index}]
+          </span>
         </div>
       </div>
-    </motion.a>
+
+      {/* Case Title */}
+      <div
+        className="flex items-start justify-between"
+        style={{ gap: "0.5rem", marginBottom: "0.6rem" }}
+      >
+        {source.url ? (
+          <a
+            href={source.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-serif text-[0.9rem] leading-snug hover:text-amber-300 transition-colors flex-1 min-w-0"
+            style={{ color: "#F4F2EB", textDecoration: "none" }}
+          >
+            {source.title || "Untitled Document"}
+          </a>
+        ) : (
+          <h3
+            className="font-serif text-[0.9rem] leading-snug flex-1 min-w-0 font-normal"
+            style={{ color: "#F4F2EB" }}
+          >
+            {source.title || "Untitled Document"}
+          </h3>
+        )}
+        {source.url && (
+          <a
+            href={source.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Open primary judgment"
+            className="text-zinc-500 hover:text-amber-400 shrink-0 transition-colors"
+            style={{ marginTop: "0.15rem" }}
+          >
+            <ExternalLink size={12} />
+          </a>
+        )}
+      </div>
+
+      {/* Distinct JUDGE pills */}
+      {source.judges && source.judges.length > 0 && (
+        <div
+          className="flex flex-wrap items-center"
+          style={{ gap: "0.35rem", marginBottom: "0.65rem" }}
+        >
+          {source.judges.map((judge) => (
+            <button
+              key={judge}
+              type="button"
+              onClick={() => onSelectJudge?.(judge)}
+              className="inline-flex items-center rounded-md border text-[11px] font-mono transition-colors cursor-pointer hover:border-amber-400/70"
+              style={{
+                gap: "0.3rem",
+                padding: "0.18rem 0.48rem",
+                backgroundColor: "rgba(234, 179, 8, 0.08)",
+                borderColor: "rgba(234, 179, 8, 0.25)",
+                color: "#F3E8C8",
+              }}
+              title={`Filter evidence by ${judge}`}
+            >
+              <Gavel size={10} className="text-amber-400 shrink-0" />
+              <span className="text-[9px] uppercase tracking-wider text-amber-400/90 font-semibold">
+                JUDGE:
+              </span>
+              <span className="truncate max-w-[180px]">{judge}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Stance + Authority signals */}
+      <div
+        className="flex items-center flex-wrap"
+        style={{ gap: "0.45rem", marginBottom: source.text ? "0.6rem" : "0" }}
+      >
+        <span
+          className="text-[10px] font-mono font-semibold uppercase tracking-wider rounded border"
+          style={{
+            padding: "0.14rem 0.45rem",
+            color: stance.color,
+            backgroundColor: stance.bg,
+            borderColor: stance.border,
+          }}
+        >
+          {stance.label}
+        </span>
+
+        {typeof source.cited_by === "number" && (
+          <span className="text-[11px] font-mono text-zinc-400">
+            cited by {source.cited_by}
+          </span>
+        )}
+
+        {source.cited === true && (
+          <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-400 font-semibold ml-auto">
+            ● Cited
+          </span>
+        )}
+      </div>
+
+      {/* Expandable chunk excerpt */}
+      {source.text && (
+        <div
+          className="border-t border-white/[0.06]"
+          style={{ paddingTop: "0.5rem" }}
+        >
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="flex items-center text-[11px] font-mono text-zinc-400 hover:text-amber-400 transition-colors cursor-pointer bg-transparent border-none"
+            style={{ gap: "0.3rem" }}
+          >
+            {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            {expanded ? "Hide chunk excerpt" : "Inspect chunk excerpt"}
+          </button>
+
+          <AnimatePresence>
+            {expanded && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                className="overflow-hidden"
+              >
+                <p
+                  className="text-[11.5px] leading-relaxed text-zinc-300 rounded-lg border border-white/10 font-sans whitespace-pre-wrap break-words"
+                  style={{
+                    marginTop: "0.5rem",
+                    padding: "0.65rem 0.75rem",
+                    backgroundColor: "#0B0C0E",
+                    maxHeight: "220px",
+                    overflowY: "auto",
+                  }}
+                >
+                  {source.text}
+                </p>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
+    </motion.div>
   );
 }
 
@@ -161,150 +343,308 @@ function SkeletonCard({ delay }: { delay: number }) {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ delay }}
-      className="citation-card"
-      style={{ padding: "1.25rem", marginBottom: "0.5rem" }}
+      className="rounded-xl border border-white/10"
+      style={{
+        padding: "1rem",
+        backgroundColor: "#121317",
+        flexShrink: 0,
+      }}
     >
-      {/* Mock header */}
-      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "1rem" }}>
-        <div style={{ display: "flex", alignItems: "flex-end", gap: "3px" }}>
-          {[1, 2, 3].map((h) => (
-            <motion.div
-              key={h}
-              style={{ width: "3px", borderRadius: "9999px", background: "var(--color-graphite-border)", height: `${h * 5 + 4}px` }}
-              animate={{ opacity: [0.2, 0.5, 0.2] }}
-              transition={{ duration: 1.6, repeat: Infinity, delay: h * 0.1 }}
-            />
-          ))}
-        </div>
-        <motion.div
-          style={{ height: "0.5rem", width: "7rem", borderRadius: "0.25rem", background: "var(--color-graphite-mid)" }}
-          animate={{ opacity: [0.3, 0.6, 0.3] }}
-          transition={{ duration: 1.6, repeat: Infinity, delay: 0.2 }}
-        />
-      </div>
-      <motion.div
-        style={{ height: "1rem", width: "100%", borderRadius: "0.25rem", background: "var(--color-graphite-mid)", marginBottom: "0.5rem" }}
-        animate={{ opacity: [0.2, 0.45, 0.2] }}
-        transition={{ duration: 1.8, repeat: Infinity }}
+      <div
+        className="h-2.5 w-32 rounded bg-zinc-800 animate-pulse"
+        style={{ marginBottom: "0.75rem" }}
       />
-      <motion.div
-        style={{ height: "1rem", width: "80%", borderRadius: "0.25rem", background: "var(--color-graphite-mid)" }}
-        animate={{ opacity: [0.2, 0.45, 0.2] }}
-        transition={{ duration: 1.8, repeat: Infinity, delay: 0.1 }}
+      <div
+        className="h-3.5 w-full rounded bg-zinc-800 animate-pulse"
+        style={{ marginBottom: "0.45rem" }}
       />
-      <div style={{ marginTop: "1rem", paddingTop: "1rem", borderTop: "1px solid var(--color-graphite-border)" }}>
-        <motion.div
-          style={{ height: "0.5rem", width: "6rem", borderRadius: "0.25rem", background: "var(--color-graphite-border)" }}
-          animate={{ opacity: [0.2, 0.4, 0.2] }}
-          transition={{ duration: 2, repeat: Infinity }}
-        />
-      </div>
+      <div className="h-3.5 w-4/5 rounded bg-zinc-800 animate-pulse" />
     </motion.div>
   );
 }
 
+export function EvidencePanel({
+  sources,
+  isLoading,
+  sourceCount,
+  activeCourtFilter,
+  activeJudgeFilter,
+  onClearActiveFilter,
+  onSelectJudge,
+  selectedCourtTiers,
+  stanceFilter = "all",
+  highlightedSourceId,
+}: Props) {
+  const [searchTerm, setSearchTerm] = useState("");
 
-function PanelTooltip({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
+  // Stance composition across all retrieved sources
+  const stanceStats = useMemo(() => {
+    const counts = { holding: 0, argument: 0, procedural: 0 };
+    for (const s of sources) {
+      const bucket = normalizeStanceBucket(s.stance);
+      counts[bucket] += 1;
+    }
+    const total = Math.max(1, sources.length);
+    return {
+      ...counts,
+      total: sources.length,
+      holdingPct: Math.round((counts.holding / total) * 100),
+      argumentPct: Math.round((counts.argument / total) * 100),
+      proceduralPct: Math.round((counts.procedural / total) * 100),
+    };
+  }, [sources]);
+
+  const filteredSources = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return sources.filter((src) => {
+      if (
+        activeCourtFilter &&
+        (src.court || "Unspecified Court").toLowerCase() !==
+          activeCourtFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (activeJudgeFilter) {
+        const hasJudge = (src.judges || []).some(
+          (j) => j.toLowerCase() === activeJudgeFilter.toLowerCase()
+        );
+        if (!hasJudge) return false;
+      }
+      if (selectedCourtTiers && selectedCourtTiers.length > 0 && selectedCourtTiers.length < 4) {
+        const tier = classifyCourtTier(
+          src.court,
+          src.authority_weight,
+          src.judges?.length
+        );
+        if (!selectedCourtTiers.includes(tier)) return false;
+      }
+      if (stanceFilter && stanceFilter !== "all") {
+        if (normalizeStanceBucket(src.stance) !== stanceFilter) return false;
+      }
+      if (q) {
+        const haystack = [
+          src.title,
+          src.court,
+          ...(src.judges || []),
+          src.text || "",
+          src.stance || "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [
+    sources,
+    activeCourtFilter,
+    activeJudgeFilter,
+    selectedCourtTiers,
+    stanceFilter,
+    searchTerm,
+  ]);
+
+  const hasActiveBanner = Boolean(activeJudgeFilter || activeCourtFilter);
+
   return (
-    <div style={{ position: "relative", display: "inline-flex" }}>
-      <button
-        onClick={() => setOpen((v) => !v)}
-        aria-label="Learn about this panel"
-        style={{
-          width: "16px", height: "16px", borderRadius: "50%",
-          border: "1px solid var(--color-graphite-mid)",
-          background: "transparent", color: "var(--color-ash)",
-          fontSize: "9px", fontWeight: 600, cursor: "pointer",
-          display: "flex", alignItems: "center", justifyContent: "center",
-          flexShrink: 0,
-        }}
+    <div
+      className="flex flex-col h-full"
+      style={{ backgroundColor: "#0E0F12" }}
+    >
+      {/* Header */}
+      <div
+        className="border-b border-white/10 flex flex-col"
+        style={{ padding: "0.9rem 1rem", gap: "0.75rem", backgroundColor: "#0B0C0E" }}
       >
-        ?
-      </button>
-      {open && (
-        <div style={{
-          position: "absolute", bottom: "calc(100% + 8px)", right: 0,
-          zIndex: 100, width: "240px", padding: "1rem",
-          background: "var(--color-obsidian)",
-          border: "1px solid var(--color-graphite-border)",
-          borderRadius: "0.75rem",
-          boxShadow: "0 16px 48px -8px rgba(0,0,0,0.8)",
-        }}>
-          <p style={{ fontSize: "0.8rem", color: "var(--color-fog)", lineHeight: 1.65, margin: 0 }}>{text}</p>
-          <button onClick={() => setOpen(false)} style={{ position: "absolute", top: "8px", right: "10px", background: "none", border: "none", color: "var(--color-ash)", cursor: "pointer", fontSize: "12px" }}>x</button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function EvidencePanel({ sources, isLoading, sourceCount }: Props) {
-  return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Panel header */}
-      <div style={{ padding: "1.25rem 1.75rem", borderBottom: "1px solid var(--color-graphite-border)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <h2 style={{ fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "0.2em", fontWeight: 600, color: "var(--color-fog)", margin: 0 }}>Evidence Stack</h2>
-            <PanelTooltip text="Retrieved case law ranked by judicial authority tier (Supreme Court 1.0x, High Courts 0.75x, Tribunals 0.5x). Each card shows the binding weight of the citation, its stance label (HOLDING vs DICTA), and how many times it has been cited by other judgments in the corpus." />
+        <div className="flex items-center justify-between">
+          <div className="flex items-center" style={{ gap: "0.5rem" }}>
+            <h2 className="text-[11px] font-mono uppercase tracking-[0.18em] font-semibold text-zinc-300">
+              Evidence &amp; Stance Inspector
+            </h2>
           </div>
-        </div>
-        <AnimatePresence>
           {sourceCount > 0 && (
+            <span className="text-[10px] font-mono text-amber-400">
+              {filteredSources.length === sourceCount
+                ? `${sourceCount} sources`
+                : `${filteredSources.length} / ${sourceCount}`}
+            </span>
+          )}
+        </div>
+
+        {/* Dismissible Gold Filter Banner */}
+        <AnimatePresence>
+          {hasActiveBanner && (
             <motion.div
-              initial={{ opacity: 0, scale: 0.85 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ type: "spring", stiffness: 300 }}
-              style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              className="flex items-center justify-between rounded-lg border border-amber-500/45 text-xs"
+              style={{
+                padding: "0.45rem 0.65rem",
+                gap: "0.5rem",
+                backgroundColor: "rgba(234, 179, 8, 0.14)",
+                color: "#FDE68A",
+              }}
             >
-              <div style={{ width: "0.375rem", height: "0.375rem", borderRadius: "50%", background: "var(--color-emerald)" }} />
-              <span style={{ fontSize: "0.625rem", fontFamily: "var(--font-mono)", color: "var(--color-fog)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
-                {sourceCount} sources
-              </span>
+              <div className="flex items-center min-w-0" style={{ gap: "0.4rem" }}>
+                <Filter size={12} className="text-amber-400 shrink-0" />
+                <span className="truncate font-mono text-[11px]">
+                  {activeJudgeFilter
+                    ? `Filtered by Judge: ${activeJudgeFilter}`
+                    : `Filtered by Court: ${activeCourtFilter}`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onClearActiveFilter}
+                aria-label="Clear filter"
+                className="flex items-center justify-center rounded hover:bg-amber-500/20 text-amber-300 cursor-pointer bg-transparent border-none shrink-0"
+                style={{ width: "20px", height: "20px" }}
+              >
+                <X size={13} />
+              </button>
             </motion.div>
           )}
         </AnimatePresence>
-      </div>
 
-      {/* Source list */}
-      <div className="hide-scrollbar" style={{ flex: 1, overflowY: "auto", padding: "1.25rem 1.5rem", display: "flex", flexDirection: "column", gap: "1rem" }}>
-        <AnimatePresence>
-          {isLoading && sources.length === 0
-            ? [0, 0.08, 0.16].map((d, i) => (
-                <SkeletonCard key={`sk-${i}`} delay={d} />
-              ))
-            : sources.slice(0, 15).map((src, i) => (
-                <CitationCard key={`src-${src.index}`} source={src} delay={0} />
-              ))}
-        </AnimatePresence>
-      </div>
+        {/* Stance Composition Bar */}
+        {stanceStats.total > 0 && (
+          <div className="flex flex-col" style={{ gap: "0.35rem" }}>
+            <div
+              className="w-full rounded-full overflow-hidden flex"
+              style={{
+                height: "6px",
+                backgroundColor: "rgba(255,255,255,0.06)",
+                gap: "1px",
+              }}
+            >
+              {stanceStats.holding > 0 && (
+                <div
+                  style={{
+                    width: `${stanceStats.holdingPct}%`,
+                    backgroundColor: "#34D399",
+                  }}
+                  title={`Holding: ${stanceStats.holding}`}
+                />
+              )}
+              {stanceStats.argument > 0 && (
+                <div
+                  style={{
+                    width: `${stanceStats.argumentPct}%`,
+                    backgroundColor: "#FBBF24",
+                  }}
+                  title={`Argument: ${stanceStats.argument}`}
+                />
+              )}
+              {stanceStats.procedural > 0 && (
+                <div
+                  style={{
+                    width: `${stanceStats.proceduralPct}%`,
+                    backgroundColor: "#64748B",
+                  }}
+                  title={`Procedural: ${stanceStats.procedural}`}
+                />
+              )}
+            </div>
+            <div className="flex items-center justify-between text-[10px] font-mono">
+              <span style={{ color: "#34D399" }}>
+                Holding {stanceStats.holdingPct}% ({stanceStats.holding})
+              </span>
+              <span style={{ color: "#FBBF24" }}>
+                Arg {stanceStats.argumentPct}% ({stanceStats.argument})
+              </span>
+              <span style={{ color: "#94A3B8" }}>
+                Proc {stanceStats.proceduralPct}% ({stanceStats.procedural})
+              </span>
+            </div>
+          </div>
+        )}
 
-      {/* Panel footer legend */}
-      <div style={{ padding: "1rem 1.75rem", borderTop: "1px solid var(--color-graphite-border)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "1.25rem" }}>
-          {(["supreme", "high", "tribunal"] as const).map((tier) => {
-            const cfg = AUTHORITY_CONFIG[tier];
-            return (
-              <div key={tier} style={{ display: "flex", alignItems: "center", gap: "0.375rem" }}>
-                <div style={{ display: "flex", alignItems: "flex-end", gap: "2px" }}>
-                  {[1, 2, 3].map((h) => (
-                    <div
-                      key={h}
-                      style={{ 
-                        width: "2px", borderRadius: "9999px", height: `${h * 3 + 2}px`,
-                        background: h <= cfg.bars ? cfg.barColorValue : "var(--color-graphite-border)"
-                      }}
-                    />
-                  ))}
-                </div>
-                <span style={{ fontSize: "9px", textTransform: "uppercase", letterSpacing: "0.1em", color: "var(--color-ash)" }}>
-                  {tier}
-                </span>
-              </div>
-            );
-          })}
+        {/* Built-in Keyword / Judge Search */}
+        <div
+          className="flex items-center rounded-lg border border-white/10 focus-within:border-amber-500/45 transition-colors"
+          style={{
+            padding: "0.42rem 0.65rem",
+            gap: "0.45rem",
+            backgroundColor: "#121317",
+          }}
+        >
+          <Search size={13} className="text-zinc-500 shrink-0" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Search cases, judges, or excerpts..."
+            className="flex-1 bg-transparent border-none outline-none text-xs text-zinc-200 placeholder:text-zinc-500"
+          />
+          {searchTerm && (
+            <button
+              type="button"
+              onClick={() => setSearchTerm("")}
+              className="text-zinc-500 hover:text-zinc-200 cursor-pointer bg-transparent border-none"
+            >
+              <X size={12} />
+            </button>
+          )}
         </div>
+      </div>
+
+      {/* Scrollable Precedent Cards */}
+      <div
+        className="flex-1 overflow-y-auto flex flex-col"
+        style={{ padding: "0.9rem 1rem", gap: "0.75rem" }}
+      >
+        {isLoading && sources.length === 0 ? (
+          [0, 0.08, 0.16].map((d, i) => <SkeletonCard key={`sk-${i}`} delay={d} />)
+        ) : filteredSources.length > 0 ? (
+          filteredSources.map((src) => (
+            <CitationCard
+              key={`src-${src.index}`}
+              source={src}
+              isHighlighted={highlightedSourceId === src.index}
+              onSelectJudge={onSelectJudge}
+            />
+          ))
+        ) : sources.length > 0 ? (
+          <div
+            className="rounded-xl border border-white/10 text-center text-xs text-zinc-400"
+            style={{ padding: "1.5rem 1rem", backgroundColor: "#121317" }}
+          >
+            <p style={{ marginBottom: "0.5rem" }}>
+              No retrieved precedents match the active filters.
+            </p>
+            {(hasActiveBanner || searchTerm) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm("");
+                  onClearActiveFilter?.();
+                }}
+                className="text-amber-400 hover:underline font-mono text-[11px] cursor-pointer bg-transparent border-none"
+              >
+                Reset evidence filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <div
+            className="text-center text-xs text-zinc-500 font-mono"
+            style={{ padding: "2rem 1rem" }}
+          >
+            Retrieved precedents will appear here with court hierarchy weights,
+            bench judges, and stance labels.
+          </div>
+        )}
+      </div>
+
+      {/* Footer legend */}
+      <div
+        className="border-t border-white/10 flex items-center justify-between text-[10px] font-mono text-zinc-500"
+        style={{ padding: "0.6rem 1rem", backgroundColor: "#0B0C0E" }}
+      >
+        <span style={{ color: "#EAB308" }}>■ SC 1.00</span>
+        <span style={{ color: "#429B6C" }}>■ HC 0.85/0.75</span>
+        <span style={{ color: "#94A3B8" }}>■ TRIB 0.60</span>
       </div>
     </div>
   );

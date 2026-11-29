@@ -572,6 +572,7 @@ body::after {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-height: unset !important;
   background: rgba(50,86,150,0.25);
   border: 1px solid rgba(88,130,199,0.3);
   color: #A3C2F0;

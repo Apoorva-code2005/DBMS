@@ -163,3 +163,25 @@ def test_router_falls_back_when_the_backend_does_not_accept_depth():
     router = RoutedRetriever(semantic, CHUNKS)
     results = router.search("principles governing an injunction", k=2)
     assert [r.chunk_id for r in results] == ["c3", "c2"]
+
+
+def test_router_ranks_ambiguous_exact_hits_by_context_terms():
+    """'Section 139' appears in both Income Tax Act and NI Act judgments.
+    When exact hits exceed k, hits matching the query's surrounding context
+    terms ('ni', 'rebut', 'presumption') must outrank arbitrary file-order
+    Income Tax chunks."""
+    payloads = [
+        {"id": "tax-1", "doc_id": "d1", "metadata": {},
+         "text": "Under Section 139 of the Income Tax Act, return of income was filed."},
+        {"id": "tax-2", "doc_id": "d2", "metadata": {},
+         "text": "Section 139 of the Income Tax Act deals with assessment returns."},
+        {"id": "ni-1", "doc_id": "d3", "metadata": {},
+         "text": "Under Section 139 of the NI Act, the accused can rebut the statutory presumption by preponderance of probabilities."},
+    ]
+    router = RoutedRetriever(FakeSemantic([]), payloads)
+    results = router.search(
+        "How can an accused rebut the statutory presumption under Section 139 of the NI Act?",
+        k=1,
+    )
+    assert [r.chunk_id for r in results] == ["ni-1"]
+    assert results[0].score_type == "exact"

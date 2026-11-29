@@ -22,7 +22,16 @@ from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from rag.agent import LegalAgent
-from rag.audit import init_db, log_request, log_correction
+from rag.audit import (
+    COURT_WEIGHT_BY_CODE,
+    extract_judges_from_text,
+    get_audit_stats,
+    get_judges_for_docs,
+    init_db,
+    log_correction,
+    log_request,
+    map_court_code,
+)
 from rag.cache import SemanticCache
 from rag.corrective import corrective_answer
 from rag.expand import ParentExpandingRetriever
@@ -173,6 +182,100 @@ async def cache_stats() -> dict:
         "hit_rate": state.cache.stats.hit_rate,
     }
 
+
+@app.get("/audit/stats")
+async def audit_stats() -> dict:
+    """Read-only live telemetry summary from `./data/audit.db`."""
+    return get_audit_stats(limit=12)
+
+
+def _resolve_judges_for_source(
+    doc_id: str,
+    text: str,
+    court: str,
+    db_judges: dict[str, list[str]],
+) -> list[str]:
+    names = db_judges.get(doc_id) or []
+    if names:
+        return names
+    return extract_judges_from_text(text, court_name=court)
+
+
+def _authority_weight_for(court: str, court_type: str = "", bench_strength: int = 1) -> float:
+    code = map_court_code(court, court_type, bench_strength=bench_strength)
+    return COURT_WEIGHT_BY_CODE.get(code, 0.70)
+
+
+def _build_query_summaries(
+    sources: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Aggregate distinct courts and judges across retrieved sources for top-bar dropdowns."""
+    courts_map: dict[str, dict[str, Any]] = {}
+    judges_map: dict[str, dict[str, Any]] = {}
+
+    for src in sources:
+        src_idx = int(src.get("index") or src.get("rank") or 0)
+        doc_id = str(src.get("doc_id") or src.get("url") or src.get("title") or src_idx)
+        court_name = str(src.get("court") or "Unknown Court").strip() or "Unknown Court"
+        judges = list(src.get("judges") or [])
+        weight = float(
+            src.get("authority_weight")
+            or _authority_weight_for(court_name, bench_strength=max(1, len(judges)))
+        )
+
+        c_entry = courts_map.setdefault(
+            court_name,
+            {
+                "court_name": court_name,
+                "authority_weight": weight,
+                "source_ids": [],
+                "_doc_ids": set(),
+            },
+        )
+        c_entry["authority_weight"] = max(c_entry["authority_weight"], weight)
+        if src_idx and src_idx not in c_entry["source_ids"]:
+            c_entry["source_ids"].append(src_idx)
+        c_entry["_doc_ids"].add(doc_id)
+
+        for j_name in judges:
+            j_entry = judges_map.setdefault(
+                j_name,
+                {
+                    "judge_name": j_name,
+                    "court_name": court_name,
+                    "source_ids": [],
+                    "_doc_ids": set(),
+                },
+            )
+            if src_idx and src_idx not in j_entry["source_ids"]:
+                j_entry["source_ids"].append(src_idx)
+            j_entry["_doc_ids"].add(doc_id)
+
+    courts_summary = [
+        {
+            "court_name": c["court_name"],
+            "authority_weight": round(c["authority_weight"], 2),
+            "source_ids": c["source_ids"],
+            "case_count": len(c["_doc_ids"]),
+        }
+        for c in courts_map.values()
+    ]
+    courts_summary.sort(
+        key=lambda c: (-c["authority_weight"], -c["case_count"], c["court_name"])
+    )
+
+    judges_summary = [
+        {
+            "judge_name": j["judge_name"],
+            "court_name": j["court_name"],
+            "source_ids": j["source_ids"],
+            "case_count": len(j["_doc_ids"]),
+        }
+        for j in judges_map.values()
+    ]
+    judges_summary.sort(key=lambda j: (-j["case_count"], j["judge_name"]))
+    return courts_summary, judges_summary
+
 @app.post("/submit_correction")
 async def submit_correction(req: CorrectionRequest):
     """Save human feedback for Direct Preference Optimization (DPO)."""
@@ -188,6 +291,21 @@ class SourceResponse(BaseModel):
     title: str
     cited_by: int
     url: str | None
+    judges: list[str] = Field(default_factory=list)
+
+class CourtSummaryItem(BaseModel):
+    court_name: str
+    authority_weight: float
+    source_ids: list[int]
+    case_count: int
+
+
+class JudgeSummaryItem(BaseModel):
+    judge_name: str
+    court_name: str
+    source_ids: list[int]
+    case_count: int
+
 
 class AnswerResponse(BaseModel):
     query: str
@@ -196,6 +314,11 @@ class AnswerResponse(BaseModel):
     sources: list[SourceResponse]
     cited_source_indices: list[int]
     crag_used: bool
+    route: str = "conceptual"
+    retriever_ms: int = 0
+    generation_ms: int = 0
+    courts_summary: list[CourtSummaryItem] = Field(default_factory=list)
+    judges_summary: list[JudgeSummaryItem] = Field(default_factory=list)
 
 @app.post("/query", response_model=AnswerResponse, dependencies=[Depends(_rate_limit)])
 async def query_endpoint(req: QueryRequest):
@@ -213,7 +336,7 @@ async def query_endpoint(req: QueryRequest):
     )
     cached = state.cache.get(req.query, lang=effective_lang)
     if cached is not None:
-        return cached
+        return JSONResponse(content=cached)
 
     start_time = time.time()
     route = classify(req.query)
@@ -261,21 +384,52 @@ async def query_endpoint(req: QueryRequest):
             crag_used = True
     generation_ms = int((time.time() - t1) * 1000)
     
-    # 3. Format Response
+    # 3. Format Response & enrich with bench judges
+    judges_by_doc = get_judges_for_docs([s.doc_id for s in result.sources])
     sources_resp = []
+    sources_for_summary = []
+    hits_payload = []
     for rank, s in enumerate(result.sources, start=1):
+        stance_label = stance_of(s.text)
+        court_name = s.metadata.get("court", "")
+        court_type = s.metadata.get("court_type", "")
+        judges = _resolve_judges_for_source(s.doc_id, s.text, court_name, judges_by_doc)
         sources_resp.append(SourceResponse(
             id=s.chunk_id,
             rank=rank,
             score=s.score,
             text=s.text,
-            court=s.metadata.get("court", ""),
+            court=court_name,
             title=s.metadata.get("title", ""),
             cited_by=s.metadata.get("cited_by", 0),
-            url=s.metadata.get("url")
+            url=s.metadata.get("url"),
+            judges=judges,
         ))
-        
-    # 4. Audit Log
+        sources_for_summary.append({
+            "index": rank,
+            "doc_id": s.doc_id,
+            "court": court_name,
+            "judges": judges,
+            "authority_weight": _authority_weight_for(
+                court_name, court_type, bench_strength=max(1, len(judges))
+            ),
+        })
+        hits_payload.append({
+            "doc_id": s.doc_id,
+            "title": s.metadata.get("title", ""),
+            "court": court_name,
+            "court_type": court_type,
+            "cited_by": s.metadata.get("cited_by", 0),
+            "rank_position": rank,
+            "score_type": s.score_type,
+            "retrieval_score": s.score,
+            "stance_label": stance_label,
+            "was_cited": rank in result.cited,
+        })
+
+    courts_summary, judges_summary = _build_query_summaries(sources_for_summary)
+
+    # 4. Audit Log (request_log + judgments_metadata + query_retrieval_hits)
     log_request(
         query=req.query,
         route=route,
@@ -289,6 +443,7 @@ async def query_endpoint(req: QueryRequest):
         generation_ms=generation_ms,
         llm_model=getattr(state.llm, "model", "unknown"),
         lang=effective_lang,
+        hits=hits_payload,
     )
     
     response = AnswerResponse(
@@ -297,7 +452,12 @@ async def query_endpoint(req: QueryRequest):
         refused=result.refused,
         sources=sources_resp,
         cited_source_indices=result.cited,
-        crag_used=crag_used
+        crag_used=crag_used,
+        route=route,
+        retriever_ms=retriever_ms,
+        generation_ms=generation_ms,
+        courts_summary=courts_summary,
+        judges_summary=judges_summary,
     )
     state.cache.put(req.query, response, lang=effective_lang)
     return response
@@ -432,6 +592,13 @@ async def agent_stream_endpoint(
                     "sources": cached["sources"],
                     "refused": cached["refused"],
                     "invalid_citations": cached["invalid_citations"],
+                    "route": cached.get("route", classify(query)),
+                    "retriever_ms": cached.get("retriever_ms", 0),
+                    "generation_ms": cached.get("generation_ms", 0),
+                    "effective_lang": cached.get("effective_lang", effective_lang),
+                    "english_answer": cached.get("english_answer"),
+                    "courts_summary": cached.get("courts_summary", []),
+                    "judges_summary": cached.get("judges_summary", []),
                 })
             }
             return
@@ -481,6 +648,9 @@ async def agent_stream_endpoint(
                     }
         except (RuntimeError, httpx.HTTPError) as exc:
             logger.warning("LLM provider failed during agent_stream: %s", exc)
+            partial_judges = get_judges_for_docs(
+                [s.doc_id for s in agent.all_sources.values()]
+            )
             partial_sources = [
                 {
                     "index": i,
@@ -490,6 +660,7 @@ async def agent_stream_endpoint(
                     "cited_by": s.metadata.get("cited_by", 0),
                     "stance": stance_of(s.text),
                     "cited": False,
+                    "judges": partial_judges.get(s.doc_id, []),
                 }
                 for i, s in enumerate(agent.all_sources.values(), start=1)
             ]
@@ -522,20 +693,61 @@ async def agent_stream_endpoint(
         refused, cited, invalid_citations = parse_answer(
             final_answer, len(agent.all_sources))
 
-        # Send sources so UI can render the EvidencePanel, now carrying the
-        # same stance and authority signal ask.py has always printed to a
-        # terminal, plus whether the model actually cited each one.
+        # Send sources so UI can render the EvidencePanel, top-bar dropdowns,
+        # and Precedent Matrix with stance, authority, score, text, and judges.
+        judges_by_doc = get_judges_for_docs(
+            [s.doc_id for s in agent.all_sources.values()]
+        )
+        route = classify(query)
+        total_ms = int((time.time() - t0) * 1000)
+        retriever_ms = int(getattr(agent, "retrieval_ms", 0))
+        generation_ms = max(0, total_ms - retriever_ms)
+
         sources_meta = []
+        hits_payload = []
         for i, s in enumerate(agent.all_sources.values(), start=1):
+            stance_label = stance_of(s.text)
+            was_cited = i in cited
+            court_name = s.metadata.get("court", "")
+            court_type = s.metadata.get("court_type", "")
+            judges = _resolve_judges_for_source(s.doc_id, s.text, court_name, judges_by_doc)
+            auth_weight = _authority_weight_for(
+                court_name, court_type, bench_strength=max(1, len(judges))
+            )
             sources_meta.append({
                 "index": i,
-                "court": s.metadata.get("court", ""),
+                "doc_id": s.doc_id,
+                "court": court_name,
+                "authority_weight": auth_weight,
                 "title": s.metadata.get("title", ""),
                 "url": s.metadata.get("url"),
                 "cited_by": s.metadata.get("cited_by", 0),
-                "stance": stance_of(s.text),
-                "cited": i in cited,
+                "stance": stance_label,
+                "cited": was_cited,
+                "judges": judges,
+                "score": round(float(s.score), 4),
+                "score_type": s.score_type,
+                "text": s.text[:1600],
             })
+            hits_payload.append({
+                "doc_id": s.doc_id,
+                "title": s.metadata.get("title", ""),
+                "court": court_name,
+                "court_type": court_type,
+                "cited_by": s.metadata.get("cited_by", 0),
+                "rank_position": i,
+                "score_type": s.score_type,
+                "retrieval_score": s.score,
+                "stance_label": stance_label,
+                "was_cited": was_cited,
+            })
+
+        courts_summary, judges_summary = _build_query_summaries(sources_meta)
+        english_answer = (
+            agent.last_english_answer
+            if effective_lang == "kn" and getattr(agent, "last_english_answer", "")
+            else None
+        )
 
         # Only a real answer is cached. final_answer stays "" when the
         # agent hit the turn limit or the client disconnected mid-loop
@@ -543,28 +755,35 @@ async def agent_stream_endpoint(
         # or partial result would mean the next matching query gets
         # served that failure instead of a fresh attempt.
         if final_answer:
-            total_ms = int((time.time() - t0) * 1000)
             log_request(
                 query=query,
-                route=classify(query),
+                route=route,
                 refused=refused,
                 n_sources=len(sources_meta),
                 n_cited=len(cited),
                 invalid_cites=invalid_citations,
                 score_gap=0.0,
                 truncated=False,
-                retriever_ms=0,
-                generation_ms=total_ms,
+                retriever_ms=retriever_ms,
+                generation_ms=generation_ms,
                 llm_model=getattr(state.llm, "model", "unknown"),
                 lang=effective_lang,
+                hits=hits_payload,
             )
             state.cache.put(
                 query,
                 {
                     "answer": final_answer,
+                    "english_answer": english_answer,
                     "sources": sources_meta,
                     "refused": refused,
                     "invalid_citations": invalid_citations,
+                    "route": route,
+                    "retriever_ms": retriever_ms,
+                    "generation_ms": generation_ms,
+                    "effective_lang": effective_lang,
+                    "courts_summary": courts_summary,
+                    "judges_summary": judges_summary,
                 },
                 lang=effective_lang,
             )
@@ -575,6 +794,13 @@ async def agent_stream_endpoint(
                 "sources": sources_meta,
                 "refused": refused,
                 "invalid_citations": invalid_citations,
+                "route": route,
+                "retriever_ms": retriever_ms,
+                "generation_ms": generation_ms,
+                "effective_lang": effective_lang,
+                "english_answer": english_answer,
+                "courts_summary": courts_summary,
+                "judges_summary": judges_summary,
             })
         }
 

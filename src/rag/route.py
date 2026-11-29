@@ -79,6 +79,14 @@ _COMPILED = {name: re.compile(p) for name, p in PATTERNS.items()}
 # anything more aggressive starts merging references that are genuinely
 # different.
 _SPACE = re.compile(r"\s+")
+_QUERY_TOKEN = re.compile(r"[a-z0-9]{2,}")
+_STOPWORDS = frozenset({
+    "the", "of", "in", "to", "for", "and", "or", "is", "are", "was", "were",
+    "be", "by", "on", "at", "an", "as", "it", "that", "this", "with", "from",
+    "how", "can", "what", "when", "where", "which", "who", "why", "does",
+    "do", "did", "under", "about", "into", "their", "there", "have", "has",
+    "section", "act",
+})
 
 
 def normalise(identifier: str) -> str:
@@ -171,8 +179,33 @@ class RoutedRetriever:
             [p["text"] for p in payloads]
         )
 
+    def _rank_exact_hits(self, query: str, hits: list[int], k: int) -> list[int]:
+        """When an identifier (like 'Section 139') matches many chunks across
+        different statutes (e.g. Income Tax Act vs. NI Act), rank exact hits
+        by whole-word overlap with the remaining query terms instead of taking
+        an arbitrary file-order prefix."""
+        if len(hits) <= k:
+            return hits
+        id_tokens = set()
+        for ident in extract(query):
+            id_tokens.update(_QUERY_TOKEN.findall(ident.lower()))
+        context_terms = {
+            tok for tok in _QUERY_TOKEN.findall(query.lower())
+            if tok not in id_tokens and tok not in _STOPWORDS
+        }
+        if not context_terms:
+            return hits[:k]
+
+        scored = []
+        for idx in hits:
+            chunk_tokens = set(_QUERY_TOKEN.findall(self.payloads[idx]["text"].lower()))
+            overlap = len(context_terms & chunk_tokens)
+            scored.append((-overlap, idx))
+        scored.sort()
+        return [idx for _, idx in scored[:k]]
+
     def search(self, query: str, k: int = DEFAULT_K) -> list[Result]:
-        exact_hits = self.exact.lookup(query)[:k]
+        exact_hits = self._rank_exact_hits(query, self.exact.lookup(query), k)
 
         results = [
             self._result(index, rank, score=1.0)

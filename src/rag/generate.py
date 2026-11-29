@@ -64,6 +64,7 @@ IFM_MODEL = os.environ.get("IFM_MODEL", "IFM/K2-Horizon-375B-A23B")
 _THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 _KANNADA_RE = re.compile(r"[\u0C80-\u0CFF]")
 _KANNADA_DIGITS = str.maketrans("೦೧೨೩೪೫೬೭೮೯", "0123456789")
+_LENTICULAR_CITE_RE = re.compile(r"【([\s\d೦-೯,]+)】")
 _BRACKET_KANNADA_DIGITS_RE = re.compile(r"\[[\s\d೦-೯,]+\]")
 
 EffectiveLang = Literal["en", "kn"]
@@ -103,8 +104,9 @@ def translate_query_to_english(query: str, llm: LLM) -> str:
     return translated or query
 
 
-def _normalize_bracket_digits(text: str) -> str:
-    """Ensure digits inside citation brackets `[...]` remain ASCII digits."""
+def normalize_citation_brackets(text: str) -> str:
+    """Normalize lenticular brackets `【n】` and Kannada digits inside `[...]` to ASCII `[n]`."""
+    text = _LENTICULAR_CITE_RE.sub(r"[\1]", text)
     return _BRACKET_KANNADA_DIGITS_RE.sub(
         lambda m: m.group(0).translate(_KANNADA_DIGITS),
         text,
@@ -139,8 +141,8 @@ def translate_answer_to_kannada(text: str, llm: LLM) -> str:
     )
     translated = llm.complete(system, text).strip()
     if not translated:
-        return text
-    return _normalize_bracket_digits(translated)
+        return normalize_citation_brackets(text)
+    return normalize_citation_brackets(translated)
 
 # Measured in whatever unit the injected `length` function returns. Pass
 # token_length(model) and this means tokens; the default len() means

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import time
 from typing import Any, Literal
 
 import httpx
@@ -19,6 +21,7 @@ from rag.generate import (
     LLM,
     REFUSAL,
     SYSTEM_PROMPT,
+    normalize_citation_brackets,
     translate_answer_to_kannada,
     translate_query_to_english,
 )
@@ -130,6 +133,8 @@ class LegalAgent:
         self.k = k
         self.budget = budget
         self.effective_lang: Literal["en", "kn"] = effective_lang
+        self.last_english_answer: str = ""
+        self.retrieval_ms: int = 0
         self.messages: list[dict] = [
             {"role": "system", "content": AGENT_SYSTEM_PROMPT + CITE_REMINDER}
         ]
@@ -233,11 +238,31 @@ class LegalAgent:
         with their stable 1-based global indices.
         """
         if not self.all_sources:
+            t_r = time.time()
             results = self.retriever.search(user_query, k=self.k)
+            self.retrieval_ms += int((time.time() - t_r) * 1000)
             for r in results:
                 if r.chunk_id not in self.all_sources:
                     self.all_sources[r.chunk_id] = r
-        sources_text = self.format_search_results(list(self.all_sources.values()))
+        query_terms = {
+            tok for tok in re.findall(r"[a-z0-9]{2,}", user_query.lower())
+            if tok not in {"the", "of", "in", "to", "for", "and", "or", "is", "are", "how", "can", "what", "when", "under", "an", "by"}
+        }
+        ordered_sources = list(self.all_sources.values())
+        if query_terms and len(ordered_sources) > 1:
+            # Prefer chunks with highest query-term overlap (tie-breaking toward
+            # later, more refined search turns) so relevant Turn 2/3 hits aren't
+            # cut off by CONTEXT_BUDGET behind noisy Turn 1 results.
+            indexed = list(enumerate(ordered_sources))
+            indexed.sort(
+                key=lambda pair: (
+                    len(query_terms & set(re.findall(r"[a-z0-9]{2,}", pair[1].text.lower()))),
+                    pair[0],
+                ),
+                reverse=True,
+            )
+            ordered_sources = [r for _, r in indexed]
+        sources_text = self.format_search_results(ordered_sources)
         synth_messages = [
             {"role": "system", "content": SYSTEM_PROMPT + CITE_REMINDER},
             {
@@ -259,7 +284,9 @@ class LegalAgent:
         text: str,
         target_lang: Literal["en", "kn"],
     ) -> str:
-        """Translate a non-refused English final answer into Kannada when requested."""
+        """Normalize citation brackets to ASCII `[n]` and translate to Kannada when requested."""
+        text = normalize_citation_brackets(text)
+        self.last_english_answer = text
         stripped = text.strip()
         if target_lang == "kn" and stripped and not stripped.startswith(REFUSAL):
             return translate_answer_to_kannada(text, self.llm)
@@ -341,7 +368,9 @@ class LegalAgent:
                         yield {"type": "search", "content": search_query}
                         
                         if search_query:
+                            t_r = time.time()
                             results = self.retriever.search(search_query, k=self.k)
+                            self.retrieval_ms += int((time.time() - t_r) * 1000)
                             for r in results:
                                 if r.chunk_id not in self.all_sources:
                                     self.all_sources[r.chunk_id] = r

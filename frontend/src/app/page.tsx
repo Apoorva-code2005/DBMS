@@ -64,20 +64,28 @@ function HeaderNav() {
 
   return (
     <header style={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 50, transition: "all 0.3s ease", background: scrolled ? "rgba(7,7,10,0.97)" : "transparent", backdropFilter: scrolled ? "blur(16px) saturate(1.4)" : "none", WebkitBackdropFilter: scrolled ? "blur(16px) saturate(1.4)" : "none", borderBottom: scrolled ? "1px solid var(--color-graphite-border)" : "1px solid transparent" }}>
-      <div className="ratio-container" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", height: "5rem" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "1.5rem" }}>
-          <RatioWordmark size="sm" />
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", padding: "0.25rem 0.75rem", borderRadius: "9999px", border: "1px solid var(--color-graphite-border)", background: "var(--color-graphite-deep)" }}>
+      <div className="ratio-container" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", height: "5rem", gap: "1rem", flexWrap: "nowrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "1rem", flexShrink: 0, whiteSpace: "nowrap" }}>
+          <Link href="/" style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", textDecoration: "none", whiteSpace: "nowrap" }}>
+            <span style={{ fontFamily: "var(--font-serif)", fontSize: "1.05rem", fontWeight: 500, letterSpacing: "0.06em", color: "var(--color-ivory)" }}>
+              MLJAPR
+            </span>
+            <span style={{ color: "var(--color-gold)", fontSize: "0.75rem" }}>·</span>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.7rem", letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--color-fog)" }}>
+              Jurisprudence Engine
+            </span>
+          </Link>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", padding: "0.25rem 0.75rem", borderRadius: "9999px", border: "1px solid var(--color-graphite-border)", background: "var(--color-graphite-deep)", whiteSpace: "nowrap" }}>
             <span style={{ width: "0.5rem", height: "0.5rem", borderRadius: "9999px", background: "var(--color-emerald-bright)", display: "inline-block" }} />
             <span className="label-tag" style={{ color: "var(--color-parchment)", fontSize: "10px" }}>INDEX LIVE · 580K CHUNKS</span>
           </div>
         </div>
-        <nav className="header-nav-links" style={{ display: "flex", alignItems: "center", gap: "2rem" }}>
+        <nav className="header-nav-links" style={{ display: "flex", alignItems: "center", gap: "1.75rem", whiteSpace: "nowrap" }}>
           {["Architecture", "Innovations", "Corpus"].map((label) => (
-            <a key={label} href={`#${label.toLowerCase()}`} style={{ fontSize: "0.7rem", textTransform: "uppercase", letterSpacing: "0.15em", color: "var(--color-fog)", textDecoration: "none", transition: "color 0.2s ease" }} onMouseEnter={(e) => (e.currentTarget.style.color = "var(--color-ivory)")} onMouseLeave={(e) => (e.currentTarget.style.color = "var(--color-fog)")}>{label}</a>
+            <a key={label} href={`#${label.toLowerCase()}`} style={{ fontSize: "0.7rem", textTransform: "uppercase", letterSpacing: "0.15em", color: "var(--color-fog)", textDecoration: "none", transition: "color 0.2s ease", whiteSpace: "nowrap" }} onMouseEnter={(e) => (e.currentTarget.style.color = "var(--color-ivory)")} onMouseLeave={(e) => (e.currentTarget.style.color = "var(--color-fog)")}>{label}</a>
           ))}
         </nav>
-        <Link href="/research" style={{ display: "flex", alignItems: "center", gap: "0.5rem", background: "var(--color-ivory)", color: "var(--color-void-text)", fontSize: "0.75rem", fontWeight: 600, letterSpacing: "0.05em", padding: "0.625rem 1.25rem", borderRadius: "0.5rem", textDecoration: "none" }}>
+        <Link href="/research" style={{ display: "flex", alignItems: "center", gap: "0.5rem", background: "var(--color-ivory)", color: "var(--color-void-text)", fontSize: "0.75rem", fontWeight: 600, letterSpacing: "0.05em", padding: "0.625rem 1.25rem", borderRadius: "0.5rem", textDecoration: "none", whiteSpace: "nowrap", flexShrink: 0 }}>
           <span>Open Workspace</span><span>→</span>
         </Link>
       </div>

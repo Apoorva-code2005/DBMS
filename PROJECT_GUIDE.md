@@ -577,9 +577,7 @@ Verify that Multilingual Legal Judgment Analysis & Precedent Recommender refuses
   What is 25 * 48?
   ```
 - **English out-of-corpus refusal (`Auto` or `English` — shows English *Insufficient source material* banner):**
-  ```text
-  What are the penalties for cryptocurrency insider trading under the Digital Personal Data Protection Act 2023?
-  ```
+
 - **Kannada out-of-corpus refusal (`Auto` or `ಕನ್ನಡ` — shows `ಲಭ್ಯವಿರುವ ತೀರ್ಪುಗಳಲ್ಲಿ ಈ ಪ್ರಶ್ನೆಗೆ ಸಾಕಷ್ಟು ಮಾಹಿತಿ ಕಂಡುಬಂದಿಲ್ಲ.`):**
   ```text
   Digital Personal Data Protection Act 2023 ಅಡಿಯಲ್ಲಿ ಕ್ರಿಪ್ಟೋಕರೆನ್ಸಿ ಇನ್‌ಸೈಡರ್ ಟ್ರೇಡಿಂಗ್‌ಗೆ ಯಾವ ದಂಡಗಳಿವೆ?
